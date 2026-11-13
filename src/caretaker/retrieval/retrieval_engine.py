@@ -1,7 +1,6 @@
 from caretaker.retrieval.keyword_extractor import extract_keywords
 from caretaker.retrieval.budget_engine import calculate_budget
 from caretaker.storage.local_db import (
-    get_memories_by_type,
     get_recent_memories,
     get_top_memories,
     record_recalls,

@@ -78,10 +78,15 @@ asyncio_mode = "auto"
 cache_dir    = "public/cache/pytest"
 addopts = "-s -v"
 
-# ── Ruff (optional linting) ────────────────────────────────────────────────────
+# ── Ruff (checked in CI: `uvx ruff check`) ─────────────────────────────────────
 [tool.ruff]
 line-length    = 100
 target-version = "py312"
+
+[tool.ruff.lint]
+# Real bugs and dead code only (undefined names, unused imports/variables,
+# syntax errors, mutable defaults) — not style, so it never blocks on taste.
+select = ["F", "E9", "B006", "B008"]
 
 # Development: `uv sync` installs the project with every extra plus test tools.
 [dependency-groups]

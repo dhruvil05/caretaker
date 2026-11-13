@@ -9,6 +9,15 @@ permissions:
   contents: read
 
 jobs:
+  lint:
+    # Real bugs and dead code only; rules live in pyproject.toml [tool.ruff.lint].
+    name: lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uvx ruff@0.14.0 check src tests scripts
+
   test:
     name: ${{ matrix.os }}
     runs-on: ${{ matrix.os }}

@@ -17,7 +17,7 @@ from caretaker.storage.local_db import (
 )
 
 
-def make_memory(overrides: dict = {}) -> dict:
+def make_memory(overrides: dict | None = None) -> dict:
     now = datetime.now(timezone.utc).isoformat()
     base = {
         "id":              str(uuid.uuid4()),
@@ -38,7 +38,7 @@ def make_memory(overrides: dict = {}) -> dict:
         "updated_at":      now,
         "last_used":       now,
     }
-    base.update(overrides)
+    base.update(overrides or {})
     return base
 
 

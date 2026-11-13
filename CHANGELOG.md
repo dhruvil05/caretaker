@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.6.0 — unreleased
+
+### Fixes
+- One nightly maintenance pipeline instead of two. With semantic search installed, the server used to run a
+  second, older one as well, which archived stale memories as "replaced" (they showed up in Review with
+  nothing replacing them). `MaintenanceRunner` is removed; `caretaker maintenance` and the nightly job run the
+  same pipeline.
+- Cold memories stay in the vector index, so a relevant fact that cooled down can still be found by meaning.
+- `scheduler_enabled: false` now really turns nightly maintenance off.
+- The context given to an AI no longer cuts preferences, "about" and recent-session lines mid-word: it uses
+  each memory's summary (or its leading sentences) and ends a cut line with "…". About 5% more tokens per
+  recall (484 → 511 on the benchmark), in exchange for whole thoughts instead of fragments.
+
+### Development
+- `scripts/benchmark.py` also measures semantic search (`--semantic`: startup, indexing, recall), recall
+  size in tokens, and accuracy for questions that share no words with the fact.
+- Lint check (ruff, bugs and dead code only) in CI; removed unused imports and variables.
+- Tagging `vX.Y.Z` publishes to PyPI and creates the GitHub release automatically.
+- `.gitattributes`: LF line endings on every OS.
+
 ## 0.5.0 — 2026-11-12
 
 ### Privacy

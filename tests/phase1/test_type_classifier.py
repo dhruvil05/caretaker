@@ -2,12 +2,9 @@ import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
-import pytest
 from caretaker.capture.type_classifier import classify_type
 from tests.fixtures.fixtures import (
     SAMPLE_MESSAGES,
-    EXPECTED_TYPES,
-    EXPECTED_FACT_TYPES,
     VALID_TYPES,
     VALID_FACT_TYPES,
 )

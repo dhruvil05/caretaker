@@ -14,8 +14,7 @@ from caretaker.paths import load_config, chromadb_dir
 import click
 from caretaker.cli.formatters import (
     format_list_header, format_search_result,
-    print_info, print_warning, print_error,
-    GREY, RESET, BOLD, CYAN
+    print_info, print_warning, GREY, RESET, BOLD, CYAN
 )
 
 
@@ -33,8 +32,6 @@ def search_cmd(query, limit):
     try:
         from caretaker.storage.vector_db import VectorDB
         from caretaker.retrieval.semantic_searcher import SemanticSearcher
-        from pathlib import Path
-        import json
 
         config = load_config()
 

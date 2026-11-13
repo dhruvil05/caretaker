@@ -25,8 +25,6 @@ def stats_cmd():
     # Try to get scheduler status
     scheduler_status = None
     try:
-        from pathlib import Path
-        import json
 
         config = load_config()
 

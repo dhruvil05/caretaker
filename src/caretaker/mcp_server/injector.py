@@ -1,4 +1,3 @@
-import json
 import re
 from caretaker.storage.local_db import get_connection
 
@@ -34,6 +33,22 @@ def _safe_text(text, max_len: int = None) -> str:
     return text[:max_len] if max_len else text
 
 
+def _clip(text, max_len: int) -> str:
+    """Safe text shortened at a word boundary, with an ellipsis when cut."""
+    text = _safe_text(text)
+    if len(text) <= max_len:
+        return text
+    cut = text[:max_len - 1].rsplit(" ", 1)[0] or text[:max_len - 1]
+    return cut.rstrip(" ,;:.") + "…"
+
+
+def _gist(row, max_len: int) -> str:
+    """A memory in one line: its summary, or the leading sentences until one exists."""
+    from caretaker.compression.local_compressor import quick_summary
+    short = (row["short"] or "").strip() if "short" in row.keys() else ""
+    return _clip(short or quick_summary(row["full"] or "", max_chars=max_len), max_len)
+
+
 def _safe_label(value, default: str) -> str:
     """Labels such as type/temperature: uppercase letters and _ only."""
     label = re.sub(r"[^A-Z_]", "", str(value or "").upper())[:24]
@@ -59,29 +74,31 @@ def _get_core_identity(config: dict, scope: str = "") -> str:
 
     with get_connection() as conn:
         personal = conn.execute(
-            "SELECT full FROM memories WHERE type='PERSONAL' AND status='ACTIVE' ORDER BY created_at DESC LIMIT 1"
+            "SELECT short, full FROM memories WHERE type='PERSONAL' AND status='ACTIVE' "
+            "ORDER BY created_at DESC LIMIT 1"
         ).fetchone()
         project = conn.execute(
-            "SELECT full FROM memories WHERE type='PROJECT' AND status='ACTIVE' "
+            "SELECT short, full FROM memories WHERE type='PROJECT' AND status='ACTIVE' "
             + (scoped_sql.format(n=1) if scope else "ORDER BY importance DESC LIMIT 1"),
             scoped_args,
         ).fetchone()
         prefs = conn.execute(
-            "SELECT full FROM memories WHERE type='PREFERENCE' AND status='ACTIVE' "
+            "SELECT short, full FROM memories WHERE type='PREFERENCE' AND status='ACTIVE' "
             + (scoped_sql.format(n=3) if scope else "ORDER BY importance DESC LIMIT 3"),
             scoped_args,
         ).fetchall()
 
     lines = [f"Name/Handle: {user_handle}"]
 
+    # Whole thoughts, not mid-word fragments: summaries first, cut at a word.
     if personal:
-        lines.append(f"About: {_safe_text(personal['full'], 80)}")
+        lines.append(f"About: {_gist(personal, 100)}")
 
     if project:
-        lines.append(f"Active Project: {_safe_text(project['full'], 100)}")
+        lines.append(f"Active Project: {_gist(project, 120)}")
 
     if prefs:
-        pref_list = " · ".join(_safe_text(p["full"], 40) for p in prefs)
+        pref_list = " · ".join(_gist(p, 80) for p in prefs)
         lines.append(f"Key Preferences: {pref_list}")
 
     return "\n".join(lines)
@@ -95,7 +112,7 @@ def _get_recent_sessions(recent: list) -> str:
     for mem in recent:
         date    = re.sub(r"[^0-9-]", "", str(mem.get("created_at") or ""))[:10]
         agent   = _safe_agent(mem.get("source_agent", "claude"))
-        content = _safe_text(mem.get("short") or mem.get("full", ""), 80)
+        content = _gist({"short": mem.get("short"), "full": mem.get("full") or ""}, 100)
         if not content:
             continue
         lines.append(f"[{date}] via {agent}: {content}")

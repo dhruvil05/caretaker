@@ -7,7 +7,7 @@ Ranking formula: final_score = semantic_score × temp_weight × importance × re
 import time
 import math
 import logging
-from typing import List, Dict, Optional
+from typing import List, Dict
 
 from caretaker.memory.temperature_engine import get_search_tiers
 

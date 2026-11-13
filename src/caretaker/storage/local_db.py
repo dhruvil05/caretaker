@@ -1,7 +1,6 @@
 from caretaker.paths import db_path
 import sqlite3
 import json
-import os
 import logging
 from datetime import datetime, timezone
 from pathlib import Path

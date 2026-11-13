@@ -117,8 +117,6 @@ def serve_cmd():
 def maintenance_cmd():
     """Manually run the nightly maintenance pipeline right now."""
     import asyncio
-    from pathlib import Path
-    import json
 
     config = load_config()
 

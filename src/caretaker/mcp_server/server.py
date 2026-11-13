@@ -1,5 +1,5 @@
 # MUST BE FIRST — before all imports
-from caretaker.mcp_server.stdout_guard import redirect, get_or_create_event_loop, install_stdout_proxy
+from caretaker.mcp_server.stdout_guard import redirect, install_stdout_proxy
 import os
 import sys
 import logging
@@ -12,7 +12,6 @@ os.environ.setdefault("ANONYMIZED_TELEMETRY", "False")
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-import json
 import asyncio
 from fastmcp import FastMCP
 from caretaker.storage.local_db import run_migrations
@@ -24,7 +23,6 @@ from caretaker.mcp_server.tools import (
 from caretaker.storage.vector_db import VectorDB
 from caretaker.compression.compressor import Compressor
 from caretaker.scheduler.compression_queue import CompressionQueue
-from caretaker.scheduler.maintenance import MaintenanceRunner
 from caretaker.retrieval.semantic_searcher import SemanticSearcher
 import caretaker.retrieval.memory_selector as memory_selector
 
@@ -45,7 +43,6 @@ _vector_db: VectorDB = None
 _compressor: Compressor = None
 _compression_queue: CompressionQueue = None
 _semantic_searcher: SemanticSearcher = None
-_maintenance_runner: MaintenanceRunner = None
 
 # ── Phase 3: scheduler singleton ──────────────────────────────────────────────
 _caretaker_scheduler = None
@@ -201,7 +198,7 @@ async def _startup():
     handshake. All output goes through `logger` (stderr) only.
     """
     global _vector_db, _compressor, _compression_queue, _semantic_searcher
-    global _maintenance_runner, _caretaker_scheduler
+    global _caretaker_scheduler
 
     chromadb_path = None
 
@@ -257,45 +254,23 @@ async def _startup():
         )
         logger.info("[CARETAKER] SemanticSearcher ready.")
 
-    # Phase 2: initialise and start MaintenanceRunner
-    if _vector_db:
-        from caretaker.storage import local_db as _local_db
-        logger.info("[CARETAKER] Starting maintenance scheduler...")
+    # Nightly maintenance: one scheduler (NightlyMaintenance via APScheduler).
+    # `scheduler_enabled: false` leaves it to `caretaker maintenance`.
+    if _config.get("scheduler_enabled") is False:
+        logger.info("[CARETAKER] Nightly maintenance is off (scheduler_enabled: false).")
+    else:
         try:
-            _maintenance_runner = MaintenanceRunner(
-                local_db=_local_db,
-                vector_db=_vector_db,
-                config=_config,
-            )
-            await _maintenance_runner.start()
-            logger.info("[CARETAKER] Maintenance scheduler running.")
+            from caretaker.scheduler.scheduler import CaretakerScheduler
+            from caretaker.storage import local_db as _local_db
+            _caretaker_scheduler = CaretakerScheduler(config=_config, local_db=_local_db, vector_db=_vector_db)
+            if _caretaker_scheduler.start():
+                logger.info(f"[CARETAKER] Nightly maintenance scheduled. "
+                            f"Next run: {_caretaker_scheduler.status().get('next_run', 'unknown')}")
+            else:
+                logger.warning("[CARETAKER] APScheduler not installed: run `caretaker maintenance` by hand.")
         except Exception as e:
-            logger.error(f"[CARETAKER] Maintenance scheduler failed: {e}")
-
-    # Phase 3: initialise CaretakerScheduler (APScheduler-based nightly job)
-    try:
-        from caretaker.scheduler.scheduler import CaretakerScheduler
-        from caretaker.storage import local_db as _local_db
-        _caretaker_scheduler = CaretakerScheduler(
-            config=_config,
-            local_db=_local_db,
-            vector_db=_vector_db,
-        )
-        started = _caretaker_scheduler.start()
-        if started:
-            status = _caretaker_scheduler.status()
-            logger.info(
-                f"[CARETAKER] Phase 3 Scheduler started. "
-                f"Next run: {status.get('next_run', 'unknown')}"
-            )
-        else:
-            logger.warning(
-                "[CARETAKER] Phase 3 Scheduler: APScheduler not installed. "
-                "Run: uv add apscheduler — Manual trigger available via CLI."
-            )
-    except Exception as e:
-        logger.error(f"[CARETAKER] Phase 3 Scheduler init failed: {e}")
-        _caretaker_scheduler = None
+            logger.error(f"[CARETAKER] Maintenance scheduler failed to start: {e}")
+            _caretaker_scheduler = None
 
     # Phase 3: log supported agents on startup
     try:
@@ -318,10 +293,6 @@ async def _shutdown():
         logger.info("[CARETAKER] Stopping compression queue...")
         await _compression_queue.stop()
         logger.info("[CARETAKER] Compression queue stopped.")
-    if _maintenance_runner:
-        logger.info("[CARETAKER] Stopping maintenance scheduler...")
-        await _maintenance_runner.stop()
-        logger.info("[CARETAKER] Maintenance scheduler stopped.")
     # Phase 3: stop APScheduler
     if _caretaker_scheduler:
         logger.info("[CARETAKER] Stopping Phase 3 scheduler...")

@@ -7,7 +7,7 @@ from caretaker.retrieval.topic_detector import detect_topic
 from caretaker.retrieval.keyword_extractor import extract_keywords
 from caretaker.retrieval.budget_engine import calculate_budget
 from caretaker.retrieval.retrieval_engine import retrieve_context
-from caretaker.storage.local_db import run_migrations, save_memory
+from caretaker.storage.local_db import run_migrations
 from tests.fixtures.fixtures import SAMPLE_MESSAGES, VALID_LEVELS
 from caretaker.capture.capture_engine import run_capture
 

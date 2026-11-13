@@ -14,7 +14,7 @@ consistent across all 11 commands. Handles:
 
 import json
 import textwrap
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Optional
 
 # ── ANSI colour codes ──────────────────────────────────────────────────────────

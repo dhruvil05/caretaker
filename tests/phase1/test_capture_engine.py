@@ -2,7 +2,6 @@ import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
-import pytest
 import json
 from caretaker.capture.capture_engine import run_capture, get_temperature, count_tokens_approx
 from tests.fixtures.fixtures import SAMPLE_MESSAGES, VALID_TEMPERATURES, VALID_TYPES, VALID_FACT_TYPES

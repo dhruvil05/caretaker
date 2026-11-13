@@ -138,3 +138,23 @@ def test_injector_keeps_most_of_a_summary():
                          "recent": [], "use_full": False})
     assert SHORT_MAX_CHARS >= 200
     assert short.strip()[:190] in out
+
+
+# ── Identity and recent-session lines (0.6) ────────────────────────────────────
+
+def test_context_lines_are_whole_thoughts_not_fragments():
+    from caretaker.mcp_server.injector import _clip, _gist
+    assert _clip("short enough", 40) == "short enough"
+    cut = _clip("I prefer tabs over spaces in Python and my editor is VS Code", 40)
+    assert cut.endswith("…") and len(cut) <= 40 and not cut[:-1].endswith(" ")
+    assert "spa…" not in cut                                   # never mid-word
+    assert _gist({"short": "Tabs, not spaces", "full": "long text"}, 80) == "Tabs, not spaces"
+    assert _gist({"short": None, "full": "Tabs over spaces. Editor: VS Code with Vim keys."}, 30) == "Tabs over spaces."
+
+
+def test_identity_prefers_summaries():
+    from caretaker.mcp_server.injector import _get_core_identity
+    mem("I prefer tabs over spaces in Python. My editor is VS Code with the Vim extension and dark theme.",
+        type="PREFERENCE", short="Prefers tabs over spaces; VS Code + Vim")
+    out = _get_core_identity({})
+    assert "Key Preferences: Prefers tabs over spaces; VS Code + Vim" in out

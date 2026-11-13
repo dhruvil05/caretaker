@@ -13,8 +13,6 @@ Usage:
 
 from caretaker.paths import config_path, read_config_file, write_config_file
 import click
-import json
-from pathlib import Path
 from caretaker.cli.formatters import (
     print_success, print_error, print_info, print_warning,
     BOLD, GREY, RESET, CYAN, GREEN
@@ -135,7 +133,7 @@ def config_set(key, value):
         print_error(f"Could not save config: {e}")
         return
 
-    print_success(f"Config updated.")
+    print_success("Config updated.")
     print_info(f"  {key}:  {_format_value(key, old_val)}  →  {_format_value(key, typed_value)}")
     print_info("Restart the MCP server for changes to take effect.")
 

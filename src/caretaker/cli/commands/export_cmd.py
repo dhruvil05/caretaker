@@ -15,7 +15,7 @@ import click
 import json
 from datetime import datetime, timezone
 from pathlib import Path
-from caretaker.cli.formatters import print_success, print_error, print_info, GREY, RESET
+from caretaker.cli.formatters import print_success, print_error, print_info
 
 
 @click.command("export")

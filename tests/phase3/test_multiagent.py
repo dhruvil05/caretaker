@@ -64,7 +64,7 @@ def _seed(**overrides) -> dict:
 
 def _run(coro):
     """Run coroutine synchronously without pytest-asyncio."""
-    return asyncio.get_event_loop().run_until_complete(coro)
+    return asyncio.run(coro)
 
 
 # ── P3-T16: Multi-Agent Context ────────────────────────────────────────────────
@@ -222,7 +222,7 @@ class TestP3T18_SchedulerRegistered:
             with patch("apscheduler.schedulers.asyncio.AsyncIOScheduler",
                        return_value=mock_scheduler):
                 try:
-                    from apscheduler.schedulers.asyncio import AsyncIOScheduler
+                    from apscheduler.schedulers.asyncio import AsyncIOScheduler  # noqa: F401  (availability check)
                 except ImportError:
                     pytest.skip("APScheduler not installed")
 

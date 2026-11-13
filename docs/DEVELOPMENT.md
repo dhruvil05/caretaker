@@ -70,7 +70,9 @@ Design rules worth knowing:
 
 ## Nightly Maintenance
 
-Runs automatically every night at `maintenance_time` (default 02:00 UTC).
+Runs automatically every night at `maintenance_time` (default 02:00 UTC) while the MCP server is running;
+set `"scheduler_enabled": false` to only run it by hand. There is one pipeline
+(`scheduler/nightly_maintenance.py`, scheduled by `scheduler/scheduler.py`).
 
 Trigger manually anytime:
 
@@ -81,12 +83,12 @@ caretaker maintenance
 Pipeline runs 8 tasks in order:
 
 1. **Batch Decay** — HOT → WARM after 7 days idle, WARM → COLD after 14 days
-2. **ChromaDB Sync** — Remove OUTDATED and COLD entries from vector index
+2. **ChromaDB Sync** — Remove replaced and archived memories from the vector index (cold ones stay searchable)
 3. **Stale Cleanup** — Archive memories with score < 0.2
 4. **Deduplication** — Merge near-identical memories (>70% keyword overlap)
 5. **Importance Boost** — +0.02 per retrieval above threshold (max +0.15)
 6. **Cloud Sync** — Encrypt + push last 24h updates to Supabase
-7. **ChromaDB Reindex** — Re-add any ACTIVE memories missing from vector index
+7. **ChromaDB Reindex** — Re-add any ACTIVE memory (cold included) that is missing or changed
 8. **Stats Report** — Write health summary to `<data_dir>/logs/maintenance.log`
 
 
@@ -156,7 +158,6 @@ caretaker/
 │       ├── scheduler/
 │       │   ├── scheduler.py        # APScheduler nightly job (Phase 3)
 │       │   ├── nightly_maintenance.py  # 8-task maintenance pipeline (Phase 3)
-│       │   ├── maintenance.py      # Phase 2 async maintenance runner
 │       │   └── compression_queue.py# Async background compression
 │       ├── dashboard/          # Local web dashboard (`caretaker dashboard`)
 │       │   ├── app.py          # Starlette app + JSON API (127.0.0.1 only, token-protected)
@@ -197,10 +198,21 @@ caretaker/
 
 ## Running Tests
 
-Benchmark (never touches your data):
+Benchmark (never touches your data). Run it before and after any change to recall, saving or
+maintenance, and put the numbers in the pull request:
 
 ```bash
-uv run python scripts/benchmark.py 1000 10000
+uv run python scripts/benchmark.py 1000 10000             # keyword search (every install)
+uv run python scripts/benchmark.py 1000 10000 --semantic  # plus semantic search
+```
+
+It reports speed, how many tokens a recall gives the AI, and two accuracy measures: facts found
+by a rare name in the question (`names`) and facts found by meaning only (`meaning`).
+
+Lint (CI runs the same check; rules are in `pyproject.toml`):
+
+```bash
+uvx ruff@0.14.0 check src tests scripts
 ```
 
 
@@ -219,6 +231,18 @@ pytest tests/phase3/ -v
 
 Expected: 200+ tests passing across all three phases. Phase 3 cloud tests skip automatically when Supabase is not configured.
 
+
+## Releasing
+
+1. Update the version in `pyproject.toml` and `src/caretaker/__init__.py`, and date the section in
+   `CHANGELOG.md`.
+2. Merge to `master` with CI green.
+3. Tag and push: `git tag -a v0.6.0 -m "Caretaker 0.6.0" && git push origin v0.6.0`.
+
+The `release` workflow then checks the tag matches the version, runs the tests, builds, publishes to
+PyPI (Trusted Publishing — no token on your machine) and creates the GitHub release with the
+changelog section as notes. One-time setup on pypi.org: project → Publishing → add a GitHub
+publisher (repository `dhruvil05/caretaker`, workflow `release.yml`, environment `pypi`).
 
 ## Tech Stack
 

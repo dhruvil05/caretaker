@@ -2,14 +2,12 @@
 scheduler/nightly_maintenance.py
 Phase 3 — Full nightly maintenance pipeline for Caretaker.
 
-Replaces the Phase 2 maintenance.py with the complete Phase 3 pipeline.
-Phase 2 maintenance.py still exists and handles the scheduler loop — this
-module contains the actual task implementations that nightly_maintenance
-runs. It is also callable manually via CLI: caretaker maintenance.
+The single maintenance pipeline: scheduled nightly by scheduler.py and run on
+demand by `caretaker maintenance`.
 
 Full pipeline (runs in order every night):
   1. BATCH DECAY          — cool memories not accessed recently
-  2. CHROMADB SYNC        — remove OUTDATED/COLD from vector index
+  2. CHROMADB SYNC        — remove replaced/archived memories from the vector index
   3. STALE CLEANUP        — archive memories with decay_score < threshold
   4. DEDUPLICATION        — merge near-identical ACTIVE memories
   5. IMPORTANCE BOOST     — boost frequently retrieved memories (+0.02/use)
@@ -17,14 +15,14 @@ Full pipeline (runs in order every night):
   7. CHROMADB REINDEX     — rebuild vector index for optimal search
   8. STATS REPORT         — write maintenance log with counts
 
-Phase 2 tasks (1-3 + stats) preserved exactly. Phase 3 adds tasks 4-7.
+Cold memories stay in the vector index: recall searches them on purpose, so a
+relevant fact that cooled down can still be found by meaning.
 """
 
 import json
 import logging
 import time
 from datetime import datetime, timedelta, timezone
-from typing import Optional
 
 logger = logging.getLogger(__name__)
 
@@ -149,9 +147,10 @@ class NightlyMaintenance:
 
     async def _task_chromadb_sync(self) -> int:
         """
-        Remove OUTDATED + COLD memories from ChromaDB vector index.
-        SQLite is always source of truth — ChromaDB just mirrors search-eligible set.
-        Returns count of entries removed from ChromaDB.
+        Remove replaced (OUTDATED) and ARCHIVED memories from the vector index.
+        SQLite is always source of truth — the index mirrors every ACTIVE memory,
+        cold ones included (recall searches them with force_include_cold).
+        Returns count of entries removed.
         """
         logger.info("[NightlyMaintenance] Task 2: ChromaDB sync...")
 
@@ -160,40 +159,23 @@ class NightlyMaintenance:
             return 0
 
         try:
-            include_cold  = self.config.get("include_cold_in_search", False)
             removed_count = 0
 
             from caretaker.storage.local_db import get_connection
             with get_connection() as conn:
                 rows = conn.execute(
-                    "SELECT id, status, temperature FROM memories "
-                    "WHERE status = 'OUTDATED' OR status = 'ARCHIVED' OR temperature = 'COLD'"
+                    "SELECT id, status FROM memories WHERE status IN ('OUTDATED', 'ARCHIVED')"
                 ).fetchall()
 
-            stale = [dict(r) for r in rows]
-
-            for mem in stale:
-                status = mem.get("status", "")
-                temp   = mem.get("temperature", "")
-
-                should_remove = (
-                    status in ("OUTDATED", "ARCHIVED")
-                    or (temp == "COLD" and not include_cold)
-                )
-
-                if should_remove:
-                    try:
-                        self.vector_db.delete(mem["id"])
-                        removed_count += 1
-                        logger.debug(
-                            f"[NightlyMaintenance] ChromaDB removed: "
-                            f"{mem['id'][:8]}... (status={status}, temp={temp})"
-                        )
-                    except Exception as e:
-                        logger.warning(
-                            f"[NightlyMaintenance] ChromaDB delete failed "
-                            f"for {mem['id']}: {e}"
-                        )
+            for mem in rows:
+                try:
+                    self.vector_db.delete(mem["id"])
+                    removed_count += 1
+                except Exception as e:
+                    logger.warning(
+                        f"[NightlyMaintenance] ChromaDB delete failed "
+                        f"for {mem['id']}: {e}"
+                    )
 
             logger.info(
                 f"[NightlyMaintenance] ChromaDB sync done. "
@@ -480,7 +462,7 @@ class NightlyMaintenance:
 
     async def _task_chromadb_reindex(self) -> int:
         """
-        Rebuild ChromaDB vector index for all ACTIVE HOT+WARM memories.
+        Rebuild the vector index for all ACTIVE memories (cold ones included).
         Ensures search index is in sync with SQLite source of truth.
         Only reindexes memories whose SHORT summary exists but is missing
         from ChromaDB — avoids re-embedding everything every night.
@@ -500,9 +482,7 @@ class NightlyMaintenance:
                 rows = conn.execute(
                     "SELECT id, short, type, temperature "
                     "FROM memories "
-                    "WHERE status = 'ACTIVE' "
-                    "  AND short IS NOT NULL "
-                    "  AND temperature IN ('PRIORITY_HOT', 'HOT', 'WARM')"
+                    "WHERE status = 'ACTIVE' AND short IS NOT NULL AND TRIM(short) != ''"
                 ).fetchall()
 
             candidates    = [dict(r) for r in rows]
@@ -572,7 +552,7 @@ class NightlyMaintenance:
                 f"  By type          : {stats.get('by_type', {})}",
                 f"  By agent         : {stats.get('by_agent', {})}",
                 f"  ChromaDB index   : {vector_count}",
-                f"  ── Task Results ──",
+                "  ── Task Results ──",
                 f"  Decayed          : {results.get('decayed', 0)}",
                 f"  ChromaDB removed : {results.get('chroma_removed', 0)}",
                 f"  Archived         : {results.get('archived', 0)}",
