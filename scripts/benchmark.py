@@ -19,8 +19,8 @@ Measures, per size:
   dedup       nightly duplicate check — incremental (default) and full sweep
 
 With --semantic (needs semantic search installed), also:
-  startup     fresh process: import + open the vector index + first search
-  index       adding one memory to the vector index
+  startup     fresh process: imports, load the model and all stored vectors, first search
+  index       indexing time per memory (batched, as the server does in the background)
   recall      caretaker_get_context with semantic search, and both accuracy measures
 """
 
@@ -127,32 +127,38 @@ def hit_rate(pairs, retrieve):
     return sum(any(m.get("id") == mid for m in retrieve(q)["relevant"]) for mid, q in pairs) / len(pairs)
 
 
-def semantic_startup_s(folder):
-    """Cold start of the vector index in a fresh process (what the MCP server pays)."""
+MODEL_FOLDER = None   # set in main() for --semantic
+
+
+def semantic_startup_s(db_path):
+    """Cold start in a fresh process, as the MCP server pays it: imports, open
+    the database, load the model and every stored vector, first search."""
     import subprocess
     code = ("import sys, time; t = time.perf_counter()\n"
+            "from pathlib import Path\n"
+            "import caretaker.storage.local_db as db\n"
+            "from caretaker.storage.embedder import Embedder\n"
             "from caretaker.storage.vector_db import VectorDB\n"
-            "v = VectorDB(sys.argv[1]); v.initialize(); v.search('warm up', n_results=1)\n"
+            "db.DB_PATH = sys.argv[2]; db.run_migrations()\n"
+            "v = VectorDB(config={}, embedder=Embedder(Path(sys.argv[1]))); v.initialize()\n"
+            "v.search('warm up', n_results=1)\n"
             "print(time.perf_counter() - t)")
-    out = subprocess.run([sys.executable, "-c", code, os.path.join(folder, "startup-index")],
+    out = subprocess.run([sys.executable, "-c", code, str(MODEL_FOLDER), db_path],
                          capture_output=True, text=True, timeout=600)
     return float(out.stdout.strip().splitlines()[-1])
 
 
-def build_semantic(db, folder):
-    """Index every memory like the server does; returns (searcher, ms per memory)."""
+def build_semantic(db):
+    """Index every memory as the server does in the background; returns
+    (searcher, ms per memory)."""
     from caretaker.retrieval.semantic_searcher import SemanticSearcher
+    from caretaker.storage.embedder import Embedder
     from caretaker.storage.vector_db import VectorDB
-    vdb = VectorDB(os.path.join(folder, "index"))
+    vdb = VectorDB(config={}, embedder=Embedder(MODEL_FOLDER))
     vdb.initialize()
-    with db.get_connection() as conn:
-        rows = conn.execute("SELECT id, short, full, keywords, temperature, type, importance FROM memories "
-                            "WHERE status = 'ACTIVE'").fetchall()
     t = time.perf_counter()
-    for r in rows:
-        vdb.upsert(memory_id=r["id"], short=r["short"] or r["full"], keywords=json.loads(r["keywords"] or "[]"),
-                   temperature=r["temperature"], memory_type=r["type"], importance_score=float(r["importance"] or 0.5))
-    index_ms = (time.perf_counter() - t) * 1000 / max(1, len(rows))
+    count = vdb.index_missing()
+    index_ms = (time.perf_counter() - t) * 1000 / max(1, count)
     return SemanticSearcher(vector_db=vdb, local_db=db), index_ms
 
 
@@ -202,8 +208,8 @@ def run(size, semantic=False):
 
     sem = {}
     if semantic:
-        sem["startup_s"] = semantic_startup_s(folder)
-        searcher, sem["index_ms"] = build_semantic(db, folder)
+        searcher, sem["index_ms"] = build_semantic(db)
+        sem["startup_s"] = semantic_startup_s(db.DB_PATH)      # with every memory's vector stored
         sem["recall_ms"], _ = timed(lambda i: tools.get_context(
             f"how does the {rng.choice(WORDS)} {rng.choice(WORDS)} work?",
             semantic_searcher=searcher, memory_selector=memory_selector), 30)
@@ -243,11 +249,16 @@ def main():
     semantic = "--semantic" in args
     sizes = [int(a) for a in args if not a.startswith("--")] or [1000, 10000]
     if semantic:
-        try:
-            from caretaker.storage.vector_db import VectorDB
-            VectorDB(tempfile.mkdtemp(prefix="caretaker-bench-check-")).initialize()
-        except Exception as e:
-            sys.exit(f"--semantic needs semantic search installed ({e})")
+        # The model from your normal cache (downloaded there once if missing);
+        # everything else runs in a throwaway folder.
+        global MODEL_FOLDER
+        from caretaker.paths import load_config
+        from caretaker.storage import embedder
+        config = load_config()
+        if not embedder.model_ready(config):
+            print("Downloading the semantic search model (~90 MB, once)...")
+            embedder.download_model(config)
+        MODEL_FOLDER = embedder.model_dir(config)
     os.environ.setdefault("CARETAKER_DATA_DIR", tempfile.mkdtemp(prefix="caretaker-bench-data-"))
     import logging
     logging.disable(logging.WARNING)

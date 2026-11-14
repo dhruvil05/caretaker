@@ -218,17 +218,14 @@ async def run_maintenance_now(config: dict) -> dict:
     """
     from caretaker.storage import local_db as _local_db
 
-    # Try to get vector_db if available
+    # The semantic index, if its model is on disk (maintenance never downloads it).
     vector_db = None
     try:
         from caretaker.storage.vector_db import VectorDB
-        from caretaker.paths import chromadb_dir
-
-        chromadb_path = str(chromadb_dir(config))
-        vector_db = VectorDB(persist_directory=chromadb_path)
+        vector_db = VectorDB(config=config)
         vector_db.initialize()
     except Exception as e:
-        logger.warning(f"[Scheduler] VectorDB not available for maintenance: {e}")
+        logger.warning(f"[Scheduler] Semantic index not available for maintenance: {e}")
 
     from caretaker.scheduler.nightly_maintenance import NightlyMaintenance
     runner = NightlyMaintenance(

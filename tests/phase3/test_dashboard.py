@@ -205,13 +205,13 @@ def test_semantic_search_skips_archived_memories():
     assert active["id"] in ids and archived["id"] not in ids
 
 
-def test_vector_db_add_and_update_map_onto_upsert(monkeypatch):
+def test_vector_db_add_indexes_text_and_reads_metadata_from_sqlite():
     from caretaker.storage.vector_db import VectorDB
-    calls = []
-    vdb = VectorDB.__new__(VectorDB)
-    monkeypatch.setattr(vdb, "upsert", lambda **kw: calls.append(kw), raising=False)
-    vdb.add(memory_id="m1", text="hello", metadata={"type": "PROJECT", "temperature": "HOT", "keywords": "a, b"})
-    vdb.update(memory_id="m1", text="hello again", metadata={"type": "PROJECT"})
-    assert calls[0] == {"memory_id": "m1", "short": "hello", "keywords": ["a", "b"],
-                        "temperature": "HOT", "memory_type": "PROJECT", "importance_score": 0.5}
-    assert calls[1]["short"] == "hello again" and calls[1]["temperature"] == "WARM"
+    from tests.fixtures.word_embedder import WordEmbedder
+    m = seed(type="DECISION", temperature="HOT")
+    vdb = VectorDB(config={}, embedder=WordEmbedder())
+    vdb.initialize()
+    vdb.add(memory_id=m["id"], text="hello world", metadata={"type": "ignored", "temperature": "COLD"})
+    hit = vdb.search("hello world")[0]
+    assert hit["memory_id"] == m["id"]
+    assert hit["memory_type"] == "DECISION" and hit["temperature"] == "HOT"   # SQLite, not the metadata

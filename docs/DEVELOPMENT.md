@@ -15,8 +15,14 @@ Caretaker, see the [README](../README.md).
 | `scripts/benchmark.py` | Speed and recall accuracy at 1k / 10k / … memories |
 
 Design rules worth knowing:
-- **SQLite is the source of truth.** Only the MCP server writes to ChromaDB; the CLI and dashboard write
-  SQLite, archived memories are skipped at recall, and nightly maintenance re-indexes changed memories.
+- **SQLite is the source of truth, and holds the search index too** (`memory_vectors`, since 0.6). Every
+  process (one MCP server per AI app, the dashboard, the CLI) keeps an in-memory copy of the vectors and
+  catches up before each search: new vectors by the ever-growing `seq`, removals by a counter
+  (`vector_state.removals`). Only the MCP server downloads the model; the others search when it is on disk.
+- **Recall is hybrid.** Keyword search (FTS5/BM25) and search by meaning (all-MiniLM-L6-v2 via ONNX Runtime,
+  numpy dot products) run on every recall and are merged by reciprocal rank fusion
+  (`retrieval_engine._fuse`), so exact names and rephrased questions both work. The token budget picks
+  full or short text per memory; it never drops a match.
 - **Privacy runs first.** `run_capture` redacts before classification, summarisation (which may call
   Haiku), storage and indexing. Imports, cloud restores, dashboard edits and recall output are checked too.
 - **Recall only counts real matches.** Semantic hits below `min_relevance` are neither injected nor reheated.
@@ -83,12 +89,12 @@ caretaker maintenance
 Pipeline runs 8 tasks in order:
 
 1. **Batch Decay** — HOT → WARM after 7 days idle, WARM → COLD after 14 days
-2. **ChromaDB Sync** — Remove replaced and archived memories from the vector index (cold ones stay searchable)
+2. **Index cleanup** — Remove vectors of replaced and archived memories (cold ones stay searchable)
 3. **Stale Cleanup** — Archive memories with score < 0.2
 4. **Deduplication** — Merge near-identical memories (>70% keyword overlap)
 5. **Importance Boost** — +0.02 per retrieval above threshold (max +0.15)
 6. **Cloud Sync** — Encrypt + push last 24h updates to Supabase
-7. **ChromaDB Reindex** — Re-add any ACTIVE memory (cold included) that is missing or changed
+7. **Indexing** — Index any ACTIVE memory (cold included) that is new, edited or summarised
 8. **Stats Report** — Write health summary to `<data_dir>/logs/maintenance.log`
 
 
@@ -96,11 +102,10 @@ Pipeline runs 8 tasks in order:
 
 ```
 LOCAL (primary) — all under data_dir (default: public/):
-  data/caretaker.db  ← SQLite: all memory records, source of truth
-  data/chromadb/     ← ChromaDB: SHORT embeddings for semantic search (HOT + WARM only)
+  data/caretaker.db  ← SQLite: memories (source of truth) and their search vectors
   logs/              ← server log + maintenance reports
   exports/           ← JSON exports
-  cache/             ← model downloads
+  cache/models/      ← the search model, downloaded once at a pinned revision (SHA-256 checked)
   config.json        ← user settings (project root)
 
 CLOUD (backup):
@@ -119,7 +124,7 @@ caretaker/
 ├── src/
 │   └── caretaker/
 │       ├── __init__.py
-│       ├── paths.py            # Where all data lives (data_dir → db, chromadb, logs, exports, cache)
+│       ├── paths.py            # Where all data lives (data_dir → db, logs, exports, cache)
 │       ├── __main__.py         # Enables `python -m caretaker`
 │       ├── mcp_server/
 │       │   ├── server.py       # FastMCP entry point (imports stdout_guard first)
@@ -138,7 +143,7 @@ caretaker/
 │       │   ├── keyword_extractor.py# Key term extraction
 │       │   ├── budget_engine.py    # Smart token budget calculator
 │       │   ├── memory_selector.py  # Picks SHORT or FULL per memory
-│       │   └── semantic_searcher.py# ChromaDB semantic search
+│       │   └── semantic_searcher.py# Ranks matches by meaning (similarity, temperature, recency)
 │       ├── memory/
 │       │   ├── conflict_checker.py # REPLACEABLE vs ADDITIVE conflict resolution
 │       │   ├── temperature_engine.py # HOT/WARM/COLD tier assignment
@@ -150,7 +155,8 @@ caretaker/
 │       │   └── keyword_generator.py# Extract keywords from SHORT
 │       ├── storage/
 │       │   ├── local_db.py         # SQLite CRUD — source of truth
-│       │   ├── vector_db.py        # ChromaDB handler
+│       │   ├── vector_db.py        # Search index: vectors in SQLite, numpy search
+│       │   ├── embedder.py         # all-MiniLM-L6-v2 via ONNX Runtime (download + embed)
 │       │   ├── cloud_sync.py       # Supabase upload + restore (Phase 3)
 │       │   ├── encrypt.py          # AES-256-GCM encryption (Phase 3)
 │       │   └── migrations/
@@ -253,8 +259,8 @@ publisher (repository `dhruvil05/caretaker`, workflow `release.yml`, environment
 | Pydantic | Tool schemas / config models | 1 |
 | SQLite | Local memory database | 1 |
 | spaCy | NLP entity extraction | 1 |
-| sentence-transformers | Local embeddings | 2 |
-| ChromaDB | Vector search index | 2 |
+| ONNX Runtime + tokenizers | Local embeddings (all-MiniLM-L6-v2) | 0.6 |
+| numpy | Vector search over the SQLite-stored index | 0.6 |
 | Anthropic Haiku | Memory compression | 2 |
 | APScheduler | Nightly maintenance | 3 |
 | Click | CLI framework | 3 |

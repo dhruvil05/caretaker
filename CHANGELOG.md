@@ -2,6 +2,27 @@
 
 ## 0.6.0 — unreleased
 
+### Search by meaning, for everyone
+- **On by default, light and fast.** Semantic search is now part of the core install: the same
+  all-MiniLM-L6-v2 model (identical vectors) run with ONNX Runtime instead of PyTorch, with its vectors stored
+  in the SQLite database next to the memories instead of ChromaDB. No more PyTorch, ChromaDB or
+  sentence-transformers: 59 fewer dependencies, and the whole install is 192 MB (torch alone was 518 MB).
+  The model (~90 MB) downloads once, at a pinned revision checked against SHA-256; until then, offline, or
+  with `"semantic_search": false`, Caretaker uses keyword search. `[semantic]` still installs fine.
+- **Hybrid recall.** Keyword search and search by meaning now run together and are merged by rank, instead
+  of the semantic results replacing the keyword ones. On the benchmark (1,000 memories): facts found by a
+  rare name 23% → 100%, facts found by meaning only 40% → 70% (keyword search alone: 100% / 10%).
+- **Faster.** Ready 3.3 s after start instead of 26.8 s; indexing 5.5 ms per memory instead of 83.6 ms;
+  recall 72 → 45 ms at 1,000 memories, 121 ms at 10,000 (keyword-only recall: 20 / 48 ms).
+- The token budget now only chooses full or short text per memory; it no longer drops matches (it used to
+  keep as few as one), and hot memories can be sent in full again (the selector never saw their full text).
+- Several AI apps (one server each), the dashboard and the CLI share the index safely. The dashboard's
+  Preview uses the same hybrid recall as your AI apps and says why each memory was picked; a memory edited
+  in the dashboard is searchable by meaning right away.
+- `caretaker search` uses search by meaning again (it always fell back to keywords because of a bug).
+- `caretaker doctor` shows whether search by meaning is ready. After upgrading, the old `data/chromadb/`
+  folder in your data folder is no longer used and can be deleted.
+
 ### Fixes
 - One nightly maintenance pipeline instead of two. With semantic search installed, the server used to run a
   second, older one as well, which archived stale memories as "replaced" (they showed up in Review with

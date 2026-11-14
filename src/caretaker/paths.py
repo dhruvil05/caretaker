@@ -6,11 +6,10 @@ Everything stays on the user's own device. Caretaker writes into ONE data
 directory:
 
     <data_dir>/
-        data/caretaker.db        SQLite memory store (source of truth)
-        data/chromadb/           ChromaDB vector index
+        data/caretaker.db        SQLite: memories (source of truth) and their search vectors
         logs/                    caretaker.log (MCP server), maintenance.log
         exports/                 default location for `caretaker export`
-        cache/                   downloaded models (Hugging Face / sentence-transformers / torch)
+        cache/models/            the search-by-meaning model (downloaded once)
 
 Default locations
 -----------------
@@ -154,17 +153,6 @@ def data_dir(config: Optional[dict] = None) -> Path:
 
 def db_path(config: Optional[dict] = None) -> Path:
     return _ensure(data_dir(config) / "data") / "caretaker.db"
-
-
-def chromadb_dir(config: Optional[dict] = None) -> Path:
-    if config is None:
-        config = read_config_file()
-    if (config.get("database") or {}).get("chromadb_path"):
-        logger.warning(
-            "[paths] config.json 'database.chromadb_path' is no longer used — "
-            "ChromaDB lives in <data_dir>/data/chromadb. Set 'data_dir' instead."
-        )
-    return _ensure(data_dir(config) / "data" / "chromadb")
 
 
 def logs_dir(config: Optional[dict] = None) -> Path:

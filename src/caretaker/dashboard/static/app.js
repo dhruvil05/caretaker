@@ -578,14 +578,18 @@ function renderDetail(m) {
       lastSaveNote = "";
       await fn(); live.detailDirty = false; await renderMemories({ gen: ++live.gen });
       const n = document.querySelector(".detail .notice");
-      if (n) { n.className = "notice ok"; n.textContent = okMsg + (lastSaveNote ? ` Privacy: ${lastSaveNote}.` : ""); }
+      const msg = typeof okMsg === "function" ? okMsg() : okMsg;
+      if (n) { n.className = "notice ok"; n.textContent = msg + (lastSaveNote ? ` Privacy: ${lastSaveNote}.` : ""); }
     }
     catch (e) { notice.className = "notice err"; notice.textContent = e.message; }
   };
+  let indexed = null;
   const save = () => act(() => api(`/api/memories/${encodeURIComponent(m.id)}`, {
     method: "PATCH", body: JSON.stringify({ short: short.value, full: full.value, importance: Number(importance.value),
                                            project: project.value, type: type.value }),
-  }).then((r) => { lastSaveNote = r.privacy_note || ""; }), "Saved. Search catches up at the next maintenance run.");
+  }).then((r) => { lastSaveNote = r.privacy_note || ""; indexed = r.indexed; }),
+  // indexed: true = searchable by meaning now; false = model not here yet; null = text unchanged
+  () => (indexed === false ? "Saved. Matching by meaning catches up once its model is downloaded." : "Saved."));
   const archived = m.status === "ARCHIVED";
   const toggle = () => act(() => api(`/api/memories/${encodeURIComponent(m.id)}/${archived ? "restore" : "archive"}`, { method: "POST" }),
     archived ? "Restored. It can be recalled again." : "Archived. AIs will no longer recall it.");

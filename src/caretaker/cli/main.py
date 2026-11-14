@@ -128,7 +128,7 @@ def maintenance_cmd():
 
         click.echo(f"\n{BOLD}Maintenance Results:{RESET}")
         click.echo(f"  Decayed          : {result.get('decayed', 0)}")
-        click.echo(f"  ChromaDB removed : {result.get('chroma_removed', 0)}")
+        click.echo(f"  Index removed    : {result.get('index_removed', 0)}")
         click.echo(f"  Archived         : {result.get('archived', 0)}")
         click.echo(f"  Deduped          : {result.get('deduped', 0)}")
         click.echo(f"  Boosted          : {result.get('boosted', 0)}")

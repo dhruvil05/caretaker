@@ -129,20 +129,11 @@ def test_all_locations_live_under_data_dir(env):
     _installed(env)
     root = env["home"]
     assert paths.db_path() == root / "data" / "caretaker.db"
-    assert paths.chromadb_dir() == root / "data" / "chromadb"
     assert paths.logs_dir() == root / "logs"
     assert paths.exports_dir() == root / "exports"
     assert paths.cache_dir() == root / "cache"
-    for d in (root / "data", root / "data" / "chromadb", root / "logs", root / "exports", root / "cache"):
+    for d in (root / "data", root / "logs", root / "exports", root / "cache"):
         assert d.is_dir()
-
-
-def test_old_chromadb_path_setting_is_ignored(env):
-    _checkout(env)
-    (env["project"] / "config.json").write_text(
-        json.dumps({"database": {"chromadb_path": "C:/somewhere/else"}}), encoding="utf-8"
-    )
-    assert paths.chromadb_dir() == env["project"] / "public" / "data" / "chromadb"
 
 
 def test_cache_env_points_into_data_dir(env):

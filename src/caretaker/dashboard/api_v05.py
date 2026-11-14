@@ -15,9 +15,28 @@ from datetime import datetime, timedelta, timezone
 from starlette.requests import Request
 from starlette.routing import Route
 
+import threading
+
 from caretaker import paths
 from caretaker.privacy import data_flow
 from caretaker.storage import local_db
+
+_semantic = None
+_semantic_lock = threading.Lock()
+
+
+def semantic_index():
+    """The semantic index if its model is already on disk (the dashboard never
+    downloads it — the MCP server does). Loaded once, on first use; None when
+    semantic search isn't available. Call from a worker thread: it may load."""
+    global _semantic
+    with _semantic_lock:
+        if _semantic is None or not _semantic.ready:
+            from caretaker.storage.vector_db import VectorDB
+            index = VectorDB(config=paths.load_config())
+            index.initialize()
+            _semantic = index
+        return _semantic if _semantic.ready else None
 
 STALE_DAYS = 60
 MAX_BULK = 500
@@ -86,29 +105,43 @@ async def preview(request: Request):
     from caretaker.privacy import protect
     from caretaker.retrieval.retrieval_engine import retrieve_context
 
-    # Same pipeline as caretaker_get_context, but dry-run: nothing is counted as
-    # recalled. The dashboard never opens the vector index (it isn't safe to share
-    # with the running MCP server), so this preview uses keyword search.
-    context = retrieve_context(message, agent, project=project, dry_run=True)
+    # Same pipeline as caretaker_get_context (keyword + meaning), but dry-run:
+    # nothing is counted as recalled.
+    from starlette.concurrency import run_in_threadpool
+
+    from caretaker.retrieval import memory_selector
+    from caretaker.retrieval.semantic_searcher import SemanticSearcher
+
+    def run():
+        index = semantic_index()
+        searcher = SemanticSearcher(vector_db=index, local_db=local_db) if index else None
+        return retrieve_context(message, agent, semantic_searcher=searcher, memory_selector=memory_selector,
+                                project=project, dry_run=True), index is not None
+
+    context, semantic = await run_in_threadpool(run)
     text = protect(adapt(build_whisper(context), agent)).text
-    picked = []
-    for m in context.get("relevant", []):
-        picked.append({
-            "id": m.get("id"), "type": m.get("type"), "project": m.get("project") or "",
-            "text": (m.get("short") or m.get("full") or "")[:200],
-            "reason": "general background (nothing matched)" if m.get("_reason") == "background"
-                      else f"keyword match (score {m.get('match_score', 0):.2f})",
-        })
-    import importlib.util
-    semantic_installed = all(importlib.util.find_spec(n) for n in ("chromadb", "sentence_transformers"))
+    picked = [{
+        "id": m.get("id"), "type": m.get("type"), "project": m.get("project") or "",
+        "text": (m.get("short") or m.get("full") or "")[:200],
+        "reason": _why(m),
+    } for m in context.get("relevant", [])]
     return _json({
         "text": text,
         "approx_tokens": max(1, len(text) // 4),
         "budget": context.get("budget"), "level": context.get("level"),
         "memories": picked,
-        "note": ("Agents also use semantic search, so they may get some different memories than this keyword-based preview."
-                 if semantic_installed else ""),
+        "note": "" if semantic else ("Matching by meaning isn't ready yet: its model downloads the first time an AI "
+                                     "app starts Caretaker. Until then this preview, like your AI apps, uses keywords."),
     })
+
+
+def _why(memory: dict) -> str:
+    if memory.get("_reason") == "background":
+        return "general background (nothing matched)"
+    found = memory.get("_found_by") or ["keywords"]
+    if len(found) == 2:
+        return "matches by meaning and by keywords"
+    return "matches by meaning" if found == ["meaning"] else "matches by keywords"
 
 
 # ── Privacy ────────────────────────────────────────────────────────────────────

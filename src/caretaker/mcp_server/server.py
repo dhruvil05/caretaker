@@ -6,9 +6,9 @@ import logging
 import threading
 from pathlib import Path
 
-# ── Phase 2: CRITICAL — set BEFORE any chromadb import to prevent ONNX segfault ──
+# The tokenizer's own thread pool must stay off: the server already runs
+# embeddings from several threads.
 os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
-os.environ.setdefault("ANONYMIZED_TELEMETRY", "False")
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
@@ -200,22 +200,22 @@ async def _startup():
     global _vector_db, _compressor, _compression_queue, _semantic_searcher
     global _caretaker_scheduler
 
-    chromadb_path = None
-
-    # Phase 2: initialise VectorDB
-    logger.info("[CARETAKER] Initialising VectorDB (ChromaDB)...")
+    # Semantic index (vectors in SQLite). The server is the one process that may
+    # download the model; until it is ready, recall uses keyword search. Memories
+    # without a vector (new install, saved while offline, edited) are indexed in
+    # the background so startup never waits for it.
+    logger.info("[CARETAKER] Opening the semantic index...")
     try:
-        # <data_dir>/data/chromadb — always absolute, see caretaker/paths.py
-        chromadb_path = str(_paths.chromadb_dir(_config))
-        with redirect():
-            _vector_db = VectorDB(persist_directory=chromadb_path)
-            _vector_db.initialize()
-        logger.info(f"[CARETAKER] VectorDB ready. Memories indexed: {_vector_db.count()}")
+        def _index_in_background():
+            threading.Thread(target=_vector_db.index_missing, name="caretaker-indexer", daemon=True).start()
+
+        _vector_db = VectorDB(config=_config, allow_download=True)
+        _vector_db.initialize(on_ready=_index_in_background)
+        logger.info(f"[CARETAKER] Semantic index: {_vector_db.status}, {_vector_db.count()} memories indexed.")
+        if _vector_db.ready:
+            _index_in_background()
     except Exception as e:
-        if "semantic search is not installed" in str(e):
-            logger.info("[CARETAKER] Using keyword search (install caretaker-mcp[semantic] for vector search).")
-        else:
-            logger.error(f"[CARETAKER] VectorDB init failed: {e}. Falling back to keyword search.")
+        logger.error(f"[CARETAKER] Semantic index failed to open: {e}. Using keyword search.")
         _vector_db = None
 
     # Phase 2: initialise Compressor
@@ -281,9 +281,6 @@ async def _startup():
         pass
 
     logger.info(f"[CARETAKER] CWD: {os.getcwd()}")
-    logger.info(f"[CARETAKER] ChromaDB path: {chromadb_path}")
-    if chromadb_path:
-        logger.info(f"[CARETAKER] ChromaDB exists: {Path(chromadb_path).exists()}")
     logger.info("[CARETAKER] Background initialization complete. Full memory features online.")
     _startup_complete.set()
 

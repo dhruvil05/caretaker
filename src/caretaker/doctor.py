@@ -8,7 +8,6 @@ AI-app detection only reads whether a "caretaker" server entry exists — it
 never returns other servers' settings, env values or keys.
 """
 
-import importlib.util
 import json
 import os
 import shutil
@@ -169,17 +168,18 @@ def run_checks() -> list:
         checks.append(_check("database", "Memory database", "error", f"Could not open the database: {e}",
                              "Check the data folder above, then run `caretaker doctor` again."))
 
-    # Semantic search
-    has_semantic = all(importlib.util.find_spec(m) for m in ("chromadb", "sentence_transformers"))
-    if has_semantic:
-        cache = paths.cache_dir(config)
-        model_cached = any(cache.rglob("models--sentence-transformers--all-MiniLM-L6-v2"))
-        checks.append(_check("semantic", "Semantic search", "ok",
-                             "Installed" + ("; embedding model downloaded" if model_cached
-                                            else "; the embedding model (~90 MB) downloads on first start")))
+    # Semantic search (finding memories by meaning, not only by words)
+    from caretaker.storage import embedder
+    if not embedder.enabled(config):
+        checks.append(_check("semantic", "Search by meaning", "warn", "Off — using keyword search only.",
+                             "To turn it on: `caretaker config set semantic_search true`"))
+    elif embedder.model_ready(config):
+        checks.append(_check("semantic", "Search by meaning", "ok", "Ready (model on this device)"))
     else:
-        checks.append(_check("semantic", "Semantic search", "warn", "Not installed — using keyword search.",
-                             "For better recall: pip install 'caretaker-mcp[semantic]'"))
+        checks.append(_check("semantic", "Search by meaning", "warn",
+                             "Model not downloaded yet — using keyword search meanwhile.",
+                             "It downloads (~90 MB, once) the next time an AI app starts Caretaker; "
+                             "check your internet connection if this stays."))
 
     # Privacy: what leaves the device
     from caretaker.privacy import data_flow

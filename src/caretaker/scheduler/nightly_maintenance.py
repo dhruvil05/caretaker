@@ -7,12 +7,12 @@ demand by `caretaker maintenance`.
 
 Full pipeline (runs in order every night):
   1. BATCH DECAY          — cool memories not accessed recently
-  2. CHROMADB SYNC        — remove replaced/archived memories from the vector index
+  2. INDEX CLEANUP        — remove replaced/archived memories from the vector index
   3. STALE CLEANUP        — archive memories with decay_score < threshold
   4. DEDUPLICATION        — merge near-identical ACTIVE memories
   5. IMPORTANCE BOOST     — boost frequently retrieved memories (+0.02/use)
   6. CLOUD SYNC           — encrypt + push updated memories to Supabase
-  7. CHROMADB REINDEX     — rebuild vector index for optimal search
+  7. INDEXING             — index memories that are new, edited or summarised
   8. STATS REPORT         — write maintenance log with counts
 
 Cold memories stay in the vector index: recall searches them on purpose, so a
@@ -65,8 +65,8 @@ class NightlyMaintenance:
         # ── Task 1: Batch decay
         results["decayed"] = await self._task_batch_decay()
 
-        # ── Task 2: ChromaDB sync
-        results["chroma_removed"] = await self._task_chromadb_sync()
+        # ── Task 2: Vector index cleanup
+        results["index_removed"] = await self._task_index_cleanup()
 
         # ── Task 3: Stale cleanup
         results["archived"] = await self._task_stale_cleanup()
@@ -80,8 +80,8 @@ class NightlyMaintenance:
         # ── Task 6: Cloud sync (Phase 3 new)
         results["cloud"] = await self._task_cloud_sync(since_iso=now_iso)
 
-        # ── Task 7: ChromaDB reindex (Phase 3 new)
-        results["reindexed"] = await self._task_chromadb_reindex()
+        # ── Task 7: Indexing
+        results["reindexed"] = await self._task_index_update()
 
         # ── Task 8: Stats report
         elapsed = time.time() - start_time
@@ -143,48 +143,19 @@ class NightlyMaintenance:
             logger.error(f"[NightlyMaintenance] Batch decay failed: {e}")
             return 0
 
-    # ── Task 2: ChromaDB sync ──────────────────────────────────────────────────
+    # ── Task 2: Vector index cleanup ───────────────────────────────────────────
 
-    async def _task_chromadb_sync(self) -> int:
-        """
-        Remove replaced (OUTDATED) and ARCHIVED memories from the vector index.
-        SQLite is always source of truth — the index mirrors every ACTIVE memory,
-        cold ones included (recall searches them with force_include_cold).
-        Returns count of entries removed.
-        """
-        logger.info("[NightlyMaintenance] Task 2: ChromaDB sync...")
-
+    async def _task_index_cleanup(self) -> int:
+        """Drop vectors of memories that were replaced or archived (cold ones stay:
+        recall searches them on purpose). Returns how many were removed."""
         if not self.vector_db:
-            logger.info("[NightlyMaintenance] No VectorDB. Skipping ChromaDB sync.")
             return 0
-
         try:
-            removed_count = 0
-
-            from caretaker.storage.local_db import get_connection
-            with get_connection() as conn:
-                rows = conn.execute(
-                    "SELECT id, status FROM memories WHERE status IN ('OUTDATED', 'ARCHIVED')"
-                ).fetchall()
-
-            for mem in rows:
-                try:
-                    self.vector_db.delete(mem["id"])
-                    removed_count += 1
-                except Exception as e:
-                    logger.warning(
-                        f"[NightlyMaintenance] ChromaDB delete failed "
-                        f"for {mem['id']}: {e}"
-                    )
-
-            logger.info(
-                f"[NightlyMaintenance] ChromaDB sync done. "
-                f"{removed_count} entries removed."
-            )
-            return removed_count
-
+            removed = self.vector_db.prune()
+            logger.info(f"[NightlyMaintenance] Vector index: {removed} entries removed.")
+            return removed
         except Exception as e:
-            logger.error(f"[NightlyMaintenance] ChromaDB sync failed: {e}")
+            logger.error(f"[NightlyMaintenance] Vector index cleanup failed: {e}")
             return 0
 
     # ── Task 3: Stale cleanup ──────────────────────────────────────────────────
@@ -192,7 +163,7 @@ class NightlyMaintenance:
     async def _task_stale_cleanup(self) -> int:
         """
         Archive ACTIVE memories whose decay_score dropped below archive threshold.
-        Marks them ARCHIVED in SQLite (ChromaDB already cleaned in task 2).
+        Marks them ARCHIVED in SQLite (their vectors go at the next cleanup).
         Returns count of archived memories.
         """
         logger.info("[NightlyMaintenance] Task 3: Stale memory cleanup...")
@@ -458,75 +429,19 @@ class NightlyMaintenance:
             logger.error(f"[NightlyMaintenance] Cloud sync failed: {e}")
             return {"pushed": 0, "failed": 0, "error": str(e)}
 
-    # ── Task 7: ChromaDB reindex (Phase 3) ────────────────────────────────────
+    # ── Task 7: Indexing ───────────────────────────────────────────────────────
 
-    async def _task_chromadb_reindex(self) -> int:
-        """
-        Rebuild the vector index for all ACTIVE memories (cold ones included).
-        Ensures search index is in sync with SQLite source of truth.
-        Only reindexes memories whose SHORT summary exists but is missing
-        from ChromaDB — avoids re-embedding everything every night.
-        Returns count of memories reindexed.
-        """
-        logger.info("[NightlyMaintenance] Task 7: ChromaDB reindex...")
-
+    async def _task_index_update(self) -> int:
+        """Index every ACTIVE memory whose vector is missing or out of date (new,
+        edited in the dashboard, summarised, restored). Returns the count."""
         if not self.vector_db:
-            logger.info("[NightlyMaintenance] No VectorDB. Skipping reindex.")
             return 0
-
         try:
-            from caretaker.storage.local_db import get_connection
-
-            # Fetch ACTIVE memories with SHORT text that should be in ChromaDB
-            with get_connection() as conn:
-                rows = conn.execute(
-                    "SELECT id, short, type, temperature "
-                    "FROM memories "
-                    "WHERE status = 'ACTIVE' AND short IS NOT NULL AND TRIM(short) != ''"
-                ).fetchall()
-
-            candidates    = [dict(r) for r in rows]
-            reindexed_count = 0
-
-            for mem in candidates:
-                # Skip if already indexed with the current SHORT text. Memories
-                # edited (e.g. in the dashboard) or restored since the last run
-                # are re-embedded here, so SQLite stays the source of truth.
-                try:
-                    existing = self.vector_db.get(mem["id"])
-                    if existing and existing.get("short") == mem["short"]:
-                        continue
-                except Exception:
-                    pass  # Not found — needs reindex
-
-                # Add to ChromaDB
-                try:
-                    self.vector_db.add(
-                        memory_id=mem["id"],
-                        text=mem["short"],
-                        metadata={
-                            "type"       : mem.get("type", "UNKNOWN"),
-                            "temperature": mem.get("temperature", "WARM"),
-                        }
-                    )
-                    reindexed_count += 1
-                    logger.debug(
-                        f"[NightlyMaintenance] Reindexed: {mem['id'][:8]}..."
-                    )
-                except Exception as e:
-                    logger.warning(
-                        f"[NightlyMaintenance] Reindex failed for "
-                        f"{mem['id'][:8]}: {e}"
-                    )
-
-            logger.info(
-                f"[NightlyMaintenance] Reindex done. "
-                f"{reindexed_count} memories reindexed."
-            )
-            return reindexed_count
-
+            count = self.vector_db.index_missing()
+            logger.info(f"[NightlyMaintenance] Vector index: {count} memories indexed.")
+            return count
         except Exception as e:
-            logger.error(f"[NightlyMaintenance] Reindex failed: {e}")
+            logger.error(f"[NightlyMaintenance] Indexing failed: {e}")
             return 0
 
     # ── Task 8: Stats report ───────────────────────────────────────────────────
@@ -551,10 +466,10 @@ class NightlyMaintenance:
                 f"  By temperature   : {stats.get('by_temperature', {})}",
                 f"  By type          : {stats.get('by_type', {})}",
                 f"  By agent         : {stats.get('by_agent', {})}",
-                f"  ChromaDB index   : {vector_count}",
+                f"  Vector index     : {vector_count}",
                 "  ── Task Results ──",
                 f"  Decayed          : {results.get('decayed', 0)}",
-                f"  ChromaDB removed : {results.get('chroma_removed', 0)}",
+                f"  Index removed    : {results.get('index_removed', 0)}",
                 f"  Archived         : {results.get('archived', 0)}",
                 f"  Deduped          : {results.get('deduped', 0)}",
                 f"  Importance boost : {results.get('boosted', 0)}",
