@@ -256,7 +256,7 @@ async def _startup():
 
     # Nightly maintenance: one scheduler (NightlyMaintenance via APScheduler).
     # `scheduler_enabled: false` leaves it to `caretaker maintenance`.
-    if _config.get("scheduler_enabled") is False:
+    if not _paths.setting_on(_config, "scheduler_enabled"):
         logger.info("[CARETAKER] Nightly maintenance is off (scheduler_enabled: false).")
     else:
         try:

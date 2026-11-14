@@ -65,8 +65,20 @@ ENV_SETTINGS = {
     "CARETAKER_ENCRYPT_KEY": "encrypt_key",
     "CARETAKER_MAINTENANCE_TIME": "maintenance_time",
     "CARETAKER_SCHEDULER_ENABLED": "scheduler_enabled",
+    "CARETAKER_SEMANTIC_SEARCH": "semantic_search",
+    "CARETAKER_RECALL_LOG": "recall_log",
 }
-_BOOL_SETTINGS = {"scheduler_enabled"}
+_BOOL_SETTINGS = {"scheduler_enabled", "semantic_search", "recall_log"}
+_OFF_WORDS = {"false", "0", "no", "off"}
+
+
+def setting_on(config: dict, key: str, default: bool = True) -> bool:
+    """An on/off setting. Also accepts "false"/"no"/"off"/"0" written as text
+    (older `caretaker config set` stored new keys as strings)."""
+    value = config.get(key, default)
+    if isinstance(value, str):
+        return value.strip().lower() not in _OFF_WORDS
+    return bool(value)
 
 
 def _expand(path_str: str) -> Path:

@@ -320,6 +320,40 @@ async def setup(request: Request):
     })
 
 
+# ── Recall history: what each AI received (0.6) ───────────────────────────────
+
+async def recalls(request: Request):
+    project = _app()._project_param(request)
+    try:
+        limit = max(1, min(100, int(request.query_params.get("limit", 30))))
+        offset = max(0, int(request.query_params.get("offset", 0)))
+    except ValueError:
+        return _error("limit and offset must be numbers", 400)
+    entries, total = local_db.recall_log_page(limit, offset, project)
+    ids = sorted({m["id"] for e in entries for m in e["memories"]})
+    memories = {}
+    if ids:
+        with local_db.get_connection() as conn:
+            memories = {r["id"]: r for r in conn.execute(
+                f"SELECT id, type, status, short, full FROM memories WHERE id IN ({','.join('?' * len(ids))})", ids)}
+    for entry in entries:
+        for m in entry["memories"]:
+            row = memories.get(m["id"])
+            m.update({"type": row["type"], "status": row["status"], "text": (row["short"] or row["full"] or "")[:200]}
+                     if row else {"type": None, "status": "DELETED", "text": ""})
+    config = paths.load_config()
+    return _json({
+        "enabled": paths.setting_on(config, "recall_log"),
+        "days": int(config.get("recall_log_days", 30)),
+        "total": total, "offset": offset, "limit": limit,
+        "items": entries,
+    })
+
+
+async def clear_recalls(request: Request):
+    return _json({"deleted": local_db.clear_recall_log()})
+
+
 def routes():
     return [
         Route("/api/projects", projects),
@@ -332,4 +366,6 @@ def routes():
         Route("/api/memories/{id}/privacy", memory_privacy, methods=["POST"]),
         Route("/api/review", review),
         Route("/api/setup", setup),
+        Route("/api/recalls", recalls, methods=["GET"]),
+        Route("/api/recalls", clear_recalls, methods=["DELETE"]),
     ]

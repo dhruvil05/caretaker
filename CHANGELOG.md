@@ -23,7 +23,18 @@
 - `caretaker doctor` shows whether search by meaning is ready. After upgrading, the old `data/chromadb/`
   folder in your data folder is no longer used and can be deleted.
 
+### What each AI received
+- **Recall history** in the dashboard (Activity → What AIs received): for every recall, the app, the time,
+  the project, your question, how many tokens it got, and each memory sent with why ("by meaning", "by
+  words", both, or general background). Questions go through the privacy check before they are stored.
+- Kept on your device for 30 days (`recall_log_days`), cleared from the page, or switched off with
+  `"recall_log": false` / `CARETAKER_RECALL_LOG=false`. Written in the same database transaction as the
+  recall counts, so recall is no slower.
+
 ### Fixes
+- `caretaker config set <key> false` stored the text "false" for a setting that wasn't in the config file
+  yet, which then read as "on". New keys now get real true/false values, and text values written by older
+  versions are read correctly (`semantic_search`, `recall_log`, `scheduler_enabled`).
 - One nightly maintenance pipeline instead of two. With semantic search installed, the server used to run a
   second, older one as well, which archived stale memories as "replaced" (they showed up in Review with
   nothing replacing them). `MaintenanceRunner` is removed; `caretaker maintenance` and the nightly job run the

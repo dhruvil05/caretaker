@@ -110,11 +110,30 @@ def _m4_vectors(conn):
     """)
 
 
+def _m5_recall_log(conn):
+    """What each AI received (0.6): one row per recall, kept `recall_log_days`.
+    `memories` is JSON: [{"id", "how", "form"}]; `question` has already been
+    through the privacy check."""
+    conn.executescript("""
+        CREATE TABLE IF NOT EXISTS recall_log (
+            id       INTEGER PRIMARY KEY AUTOINCREMENT,
+            at       TEXT NOT NULL,
+            agent    TEXT NOT NULL,
+            project  TEXT NOT NULL DEFAULT '',
+            question TEXT,
+            tokens   INTEGER NOT NULL DEFAULT 0,
+            memories TEXT NOT NULL DEFAULT '[]'
+        );
+        CREATE INDEX IF NOT EXISTS idx_recall_log_at ON recall_log(at);
+    """)
+
+
 MIGRATIONS = [
     (1, "initial schema", _m1_initial),
     (2, "project scopes and privacy columns", _m2_project_and_privacy),
     (3, "full-text search index", _m3_fulltext),
     (4, "semantic search vectors", _m4_vectors),
+    (5, "recall log", _m5_recall_log),
 ]
 LATEST_VERSION = MIGRATIONS[-1][0]
 

@@ -314,7 +314,7 @@ function setProject(value) {
 
 // ── Shared UI building blocks ───────────────────────────────────────────────
 // Per-page UI state that survives re-renders (sub-tabs, "show more" counts).
-const ui = { shown: {}, review: "replaced", privacy: "queue", activity: "saves", setupApp: 0 };
+const ui = { shown: {}, review: "replaced", privacy: "queue", activity: "recalls", setupApp: 0, openRecalls: new Set() };
 
 const sensitivityBadge = (m) => m.sensitivity === "redacted" ? h("span", { class: "tag tag-redacted", title: "Sensitive text was removed" }, "redacted")
   : m.sensitivity === "flagged" ? h("span", { class: "tag tag-flagged", title: "Needs a privacy review" }, "review") : null;
@@ -828,37 +828,82 @@ async function renderPrivacy(opts = {}) {
 
 // ── Activity ────────────────────────────────────────────────────────────────
 async function renderActivity(opts = {}) {
-  const d = await api(withProject("/api/activity"));
-  if (!shouldDraw("activity", [d, ui.activity, ui.shown], opts)) return false;
+  const want = Math.min(100, ui.shown.recalls || 20);
+  const [d, r] = await Promise.all([api(withProject("/api/activity")), api(withProject(`/api/recalls?limit=${want}`))]);
+  if (!shouldDraw("activity", [d, r, ui.activity, ui.shown], opts)) return false;
   const tabs = segmented("Activity lists", [
+    ["recalls", "What AIs received", r.total],
     ["saves", "Recently saved", d.recent_saves.length],
-    ["recalls", "Recently recalled", d.recently_recalled.length],
     ["maintenance", "Maintenance", d.maintenance_runs.length],
   ], ui.activity, (v) => { ui.activity = v; userRender(); });
 
   let body;
-  if (ui.activity === "saves") {
+  if (ui.activity === "recalls") {
+    body = recallHistory(r, want);
+  } else if (ui.activity === "saves") {
     body = card("Recently saved", "Newest memories first", moreList("activity-saves", d.recent_saves, (m) => h("li", {},
       h("div", { class: "meta" }, typeTag(m.type), `${fmtWhen(m.created_at)} · via ${m.source_agent || "app"}`),
       h("div", { class: "clamp-2" }, m.text)), 10, "Nothing saved yet"));
-  } else if (ui.activity === "recalls") {
-    body = card("Recently recalled", "Memories recently given to an AI", moreList("activity-recalls", d.recently_recalled, (m) => h("li", {},
-      h("div", { class: "meta" }, typeTag(m.type), `${fmtWhen(m.last_used)} · ${nf.format(m.retrieval_count || 0)} recalls`),
-      h("div", { class: "clamp-2" }, m.text)), 10, "Nothing recalled yet"));
   } else {
     body = card("Maintenance runs", "Nightly clean-up: cooling down, archiving, merging duplicates, re-indexing",
       d.maintenance_runs.length ? tableWrap(h("table", {}, h("thead", {}, h("tr", {},
           h("th", {}, "Run"), h("th", { class: "num" }, "Cooled"), h("th", { class: "num" }, "Archived"),
           h("th", { class: "num" }, "Merged"), h("th", { class: "num" }, "Re-indexed"), h("th", { class: "num" }, "Took"))),
-        h("tbody", {}, d.maintenance_runs.map((r) => {
-          const v = r.values, pick = (...keys) => { for (const k of Object.keys(v)) if (keys.some((x) => k.toLowerCase().startsWith(x))) return v[k]; return "—"; };
-          return h("tr", {}, h("td", {}, r.time), h("td", { class: "num" }, pick("decay")), h("td", { class: "num" }, pick("stale", "archiv")),
+        h("tbody", {}, d.maintenance_runs.map((run) => {
+          const v = run.values, pick = (...keys) => { for (const k of Object.keys(v)) if (keys.some((x) => k.toLowerCase().startsWith(x))) return v[k]; return "—"; };
+          return h("tr", {}, h("td", {}, run.time), h("td", { class: "num" }, pick("decay")), h("td", { class: "num" }, pick("stale", "archiv")),
             h("td", { class: "num" }, pick("dedup", "merge", "duplicate")), h("td", { class: "num" }, pick("reindex")), h("td", { class: "num" }, pick("elapsed")));
         }))))
         : h("p", { class: "empty" }, "Maintenance hasn't run yet. It runs nightly, or with `caretaker maintenance`."));
   }
-  view().replaceChildren(...page("Activity", "What Caretaker saved, what it gave to AIs, and nightly clean-up.", tabs, body));
+  view().replaceChildren(...page("Activity", "What AIs received from Caretaker, what it saved, and nightly clean-up.", tabs, body));
   return true;
+}
+
+// How a recalled memory was found, in plain words.
+const HOW = { "meaning+keywords": "meaning + words", meaning: "by meaning", keywords: "by words", background: "background" };
+
+function recallHistory(r, shown) {
+  const clear = r.total ? h("button", {
+    class: "btn small", type: "button",
+    onclick: async () => {
+      if (!confirm(`Delete all ${nf.format(r.total)} entries of recall history? Your memories stay as they are.`)) return;
+      await api("/api/recalls", { method: "DELETE" });
+      ui.shown.recalls = 0;
+      userRender();
+    },
+  }, "Clear history") : null;
+  const sub = r.enabled
+    ? `Each time an AI asked for context: what it got and why. Kept for ${r.days} days.`
+    : "Recall history is off, so new recalls aren't listed. Turn it on with: caretaker config set recall_log true";
+  if (!r.items.length) {
+    return cardWithAction("What each AI received", sub, clear, h("p", { class: "empty" },
+      r.enabled ? "Nothing yet. Entries appear here when an AI asks Caretaker for context." : "Nothing to show."));
+  }
+  const entry = (e) => {
+    const n = e.memories.length;
+    return h("li", { class: "recall" },
+      h("div", { class: "meta" }, h("span", { class: "tag tag-app" }, e.agent), h("span", {}, fmtWhen(e.at)),
+        projectTag(e.project),
+        h("span", {}, `${n ? `${n} memor${n === 1 ? "y" : "ies"}` : "profile only"} · ~${nf.format(e.tokens)} tokens`)),
+      e.question ? h("div", { class: "recall-q clamp-2" }, `“${e.question}”`) : null,
+      n ? h("details", {
+        class: "recall-mems", open: ui.openRecalls.has(e.id),
+        ontoggle: (ev) => (ev.target.open ? ui.openRecalls.add(e.id) : ui.openRecalls.delete(e.id)),
+      },
+        h("summary", {}, "Show memories"),
+        h("ul", {}, e.memories.map((m) => h("li", {},
+          h("span", { class: `how${m.how.includes("meaning") ? " meaning" : ""}` }, HOW[m.how] || m.how),
+          h("span", { class: "clamp-2" }, m.status === "DELETED" ? "(this memory was deleted since)" : m.text)))))
+        : null);
+  };
+  const rest = r.total - r.items.length;
+  return cardWithAction("What each AI received", sub, clear,
+    h("ul", { class: "list" }, r.items.map(entry)),
+    rest > 0 && shown < 100 ? h("div", { class: "more-row" }, h("button", {
+      class: "btn", type: "button", onclick: () => { ui.shown.recalls = shown + 20; userRender(); },
+    }, `Show ${Math.min(20, rest)} more · ${nf.format(rest)} left`))
+      : rest > 0 ? h("p", { class: "muted small more-row" }, `Showing the newest 100 of ${nf.format(r.total)}.`) : null);
 }
 
 // ── Setup ───────────────────────────────────────────────────────────────────

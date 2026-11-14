@@ -173,7 +173,7 @@ def _vector_bytes() -> int:
 
 
 def _next_maintenance(config: dict) -> Optional[str]:
-    if config.get("scheduler_enabled") is False:
+    if not paths.setting_on(config, "scheduler_enabled"):
         return None
     try:
         hh, mm = str(config.get("maintenance_time", "02:00")).split(":")
@@ -466,16 +466,11 @@ async def activity(request: Request) -> Response:
             "SELECT id, type, status, source_agent, short, full, created_at FROM memories "
             "ORDER BY created_at DESC LIMIT 25"
         ).fetchall()]
-        used = [dict(r) for r in run(
-            "SELECT id, type, status, short, full, retrieval_count, last_used FROM memories "
-            "WHERE last_used IS NOT NULL ORDER BY last_used DESC LIMIT 25"
-        ).fetchall()]
-    for row in saves + used:
+    for row in saves:
         row["text"] = (row.pop("short", None) or row.pop("full", None) or "")[:200]
         row.pop("full", None)
     return _json({
         "recent_saves": saves,
-        "recently_recalled": used,
         "maintenance_runs": _parse_maintenance_log(paths.logs_dir(config) / "maintenance.log"),
     })
 

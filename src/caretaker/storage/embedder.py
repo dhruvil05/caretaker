@@ -41,7 +41,8 @@ def enabled(config: Optional[dict] = None) -> bool:
     if config is None:
         from caretaker.paths import load_config
         config = load_config()
-    return config.get("semantic_search", True) is not False
+    from caretaker.paths import setting_on
+    return setting_on(config, "semantic_search")
 
 
 def model_dir(config: Optional[dict] = None) -> Path:

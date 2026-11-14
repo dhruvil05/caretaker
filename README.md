@@ -250,7 +250,7 @@ the terminal, makes no outside requests, and refreshes live while you look at it
 | **Preview** | Type a message and see exactly what an AI would receive from Caretaker, and why each memory was picked (nothing is saved or counted) |
 | **Review** | Memories Caretaker replaced with newer facts (undo if it got it wrong) and memories not used for 60 days |
 | **Privacy** | What leaves your device, scan stored memories, the review queue, and your privacy settings |
-| **Activity** | Recent saves, recent recalls, maintenance runs |
+| **Activity** | What each AI received (which memories, why, how many tokens), recent saves, maintenance runs |
 | **Setup** | Health checks and copy-paste config for Claude Desktop, Cursor, VS Code, Windsurf and Claude Code |
 
 The project picker at the top of the sidebar filters every page. The dashboard works on phones and tablets
@@ -285,6 +285,10 @@ Everything you tell an AI can become a memory, and memories are recalled into fu
 
 The save confirmation says what happened (e.g. *Memory saved (privacy: 1 Anthropic API key redacted)*). Text
 being recalled is checked again before it reaches an AI, and so are imports, cloud restores and dashboard edits.
+
+**Recall history.** The dashboard's Activity page shows what each AI received: the app, your question (after
+the same privacy check), and which memories were sent and why. It stays on your device, is kept for 30 days
+(`recall_log_days`), can be cleared from the page, and turned off with `caretaker config set recall_log false`.
 
 Change any of this in the dashboard (Privacy → Settings) or in `config.json`:
 

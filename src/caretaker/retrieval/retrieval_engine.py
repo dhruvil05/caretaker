@@ -83,6 +83,7 @@ def retrieve_context(
     memory_selector=None,     # optional memory_selector module: short/full per memory
     project: str = "",        # '' = all memories; else that project + global
     dry_run: bool = False,    # preview only — don't count recalls
+    record: bool = True,      # False: return them in context["recalls"] for the caller to save
 ) -> dict:
     in_scope = (lambda m: (m.get("project") or "") in (project, "")) if project else (lambda m: True)
     scope = project or None
@@ -119,7 +120,7 @@ def retrieve_context(
             if warmer != mem.get("temperature"):
                 mem["temperature"] = new_temp = warmer
         recalls.append((mem["id"], new_temp))
-    if recalls and not dry_run:
+    if recalls and not dry_run and record:
         record_recalls(recalls)
 
     if not relevant:
@@ -145,4 +146,12 @@ def retrieve_context(
         "level":      budget_info["level"],
         "n_results":  budget_info.get("n_results", 10),
         "keywords":   keywords,
+        "recalls":    [] if dry_run else recalls,
     }
+
+
+def match_reason(memory: dict) -> str:
+    """How a recalled memory was found: meaning+keywords, meaning, keywords, background."""
+    if memory.get("_reason") == "background":
+        return "background"
+    return "+".join(memory.get("_found_by") or ["keywords"])

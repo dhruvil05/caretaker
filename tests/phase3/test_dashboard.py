@@ -179,7 +179,7 @@ def test_activity_and_maintenance_log(client, tmp_path, monkeypatch):
     )
     seed(last_used=(datetime.now(timezone.utc) - timedelta(hours=1)).isoformat(), retrieval_count=2)
     d = client.get("/api/activity", headers=auth()).json()
-    assert len(d["recent_saves"]) == 1 and len(d["recently_recalled"]) == 1
+    assert len(d["recent_saves"]) == 1 and "recently_recalled" not in d
     assert d["recent_saves"][0]["text"] == "Builds Caretaker."
     assert d["maintenance_runs"] == [{"time": "2026-11-10 02:00:01 UTC",
                                       "values": {"Decayed": "2", "Reindexed": "5", "Elapsed": "0.40s"}}]

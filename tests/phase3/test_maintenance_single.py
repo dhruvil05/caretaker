@@ -74,5 +74,5 @@ def test_server_respects_scheduler_enabled_false():
 
     from caretaker.mcp_server import server
     src = inspect.getsource(server._startup)
-    assert 'get("scheduler_enabled") is False' in src
+    assert 'setting_on(_config, "scheduler_enabled")' in src
     assert "MaintenanceRunner" not in inspect.getsource(server)

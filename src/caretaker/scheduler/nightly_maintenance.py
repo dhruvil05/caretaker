@@ -71,6 +71,9 @@ class NightlyMaintenance:
         # ── Task 3: Stale cleanup
         results["archived"] = await self._task_stale_cleanup()
 
+        # ── Recall history older than recall_log_days (default 30)
+        results["recall_log_pruned"] = self._task_recall_log_cleanup()
+
         # ── Task 4: Deduplication (Phase 3 new)
         results["deduped"] = await self._task_deduplication()
 
@@ -198,6 +201,19 @@ class NightlyMaintenance:
 
         except Exception as e:
             logger.error(f"[NightlyMaintenance] Stale cleanup failed: {e}")
+            return 0
+
+    # ── Recall history retention ───────────────────────────────────────────────
+
+    def _task_recall_log_cleanup(self) -> int:
+        """Keep "what each AI received" for `recall_log_days` (default 30)."""
+        try:
+            days = int(self.config.get("recall_log_days", 30))
+            removed = self.local_db.prune_recall_log(days) if hasattr(self.local_db, "prune_recall_log") else 0
+            logger.info(f"[NightlyMaintenance] Recall history: {removed} entries older than {days} days removed.")
+            return removed
+        except Exception as e:
+            logger.error(f"[NightlyMaintenance] Recall history cleanup failed: {e}")
             return 0
 
     # ── Task 4: Deduplication (Phase 3) ───────────────────────────────────────
