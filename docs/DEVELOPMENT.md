@@ -3,7 +3,7 @@
 How Caretaker works inside, and how to work on it. For installing and using
 Caretaker, see the [README](../README.md).
 
-## 0.5 additions at a glance
+## Main modules added in 0.5 and 0.6
 
 | Module | What it does |
 |---|---|
@@ -13,6 +13,8 @@ Caretaker, see the [README](../README.md).
 | `caretaker/doctor.py` | Setup checks + AI-app detection used by `caretaker doctor` and the dashboard Setup page |
 | `caretaker/dashboard/api_v05.py` | Dashboard API for preview, privacy, review, bulk actions, projects, setup, recall history |
 | `caretaker/dashboard/settings_api.py` | Settings page (an allow-list of everyday settings; never secrets) and "Run maintenance now" |
+| `caretaker/storage/embedder.py` | all-MiniLM-L6-v2 via ONNX Runtime: pinned, hash-checked download and embedding (0.6) |
+| `caretaker/storage/vector_db.py` | Search index: vectors in SQLite, numpy search shared across processes (0.6) |
 | `scripts/benchmark.py` | Speed and recall accuracy at 1k / 10k / … memories |
 
 Design rules worth knowing:

@@ -1,6 +1,13 @@
 # Changelog
 
-## 0.6.0 — unreleased
+## 0.6.0 — 2026-11-15
+
+### Upgrading from 0.5
+- Upgrade the package as usual (`uv tool upgrade caretaker-mcp` or `pip install -U caretaker-mcp`). The
+  database is backed up and upgraded the first time Caretaker starts.
+- The first time an AI app starts Caretaker it downloads the search model (~90 MB, once) and then indexes
+  your existing memories in the background; recall uses keyword search until that's done.
+- The old `data/chromadb/` folder in your data folder is no longer used and can be deleted.
 
 ### Search by meaning, for everyone
 - **On by default, light and fast.** Semantic search is now part of the core install: the same
