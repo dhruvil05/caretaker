@@ -128,12 +128,22 @@ def _m5_recall_log(conn):
     """)
 
 
+def _m6_repair_vector_state(conn):
+    """Databases that ran an in-development version of migration 4 have the
+    vectors table but not `vector_state` and its trigger. Everything in
+    migration 4 is idempotent, so running it again adds only what's missing."""
+    _m4_vectors(conn)
+
+
+# Never change a migration once it may have run on someone's database: its
+# number is recorded as done and it won't run again. Add a new one instead.
 MIGRATIONS = [
     (1, "initial schema", _m1_initial),
     (2, "project scopes and privacy columns", _m2_project_and_privacy),
     (3, "full-text search index", _m3_fulltext),
     (4, "semantic search vectors", _m4_vectors),
     (5, "recall log", _m5_recall_log),
+    (6, "repair semantic-search bookkeeping", _m6_repair_vector_state),
 ]
 LATEST_VERSION = MIGRATIONS[-1][0]
 

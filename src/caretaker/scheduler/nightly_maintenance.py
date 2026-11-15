@@ -19,6 +19,7 @@ Cold memories stay in the vector index: recall searches them on purpose, so a
 relevant fact that cooled down can still be found by meaning.
 """
 
+import inspect
 import json
 import logging
 import time
@@ -49,44 +50,38 @@ class NightlyMaintenance:
 
     # ── Main pipeline ──────────────────────────────────────────────────────────
 
-    async def run_all(self) -> dict:
+    def steps(self, now_iso: str) -> list:
+        """(result key, what it does in plain words, task) in running order."""
+        return [
+            ("decayed", "Cooling down memories not used lately", self._task_batch_decay),
+            ("index_removed", "Cleaning the search index", self._task_index_cleanup),
+            ("archived", "Archiving memories that faded", self._task_stale_cleanup),
+            ("recall_log_pruned", "Trimming old recall history", self._task_recall_log_cleanup),
+            ("deduped", "Merging duplicates", self._task_deduplication),
+            ("boosted", "Boosting often-used memories", self._task_importance_boost),
+            ("cloud", "Cloud backup", lambda: self._task_cloud_sync(since_iso=now_iso)),
+            ("reindexed", "Indexing new and edited memories", self._task_index_update),
+        ]
+
+    async def run_all(self, progress=None) -> dict:
         """
-        Run all 8 maintenance tasks in order.
-        Returns a summary dict with counts from every task.
-        Can be called manually from CLI without a scheduler running.
+        Run every maintenance step in order and return a summary with counts.
+        `progress(step_number, total, label)` is called before each step (the
+        dashboard's "Run now" shows it). Can be called without a scheduler.
         """
         start_time = time.time()
         now_iso    = datetime.now(timezone.utc).isoformat()
 
-        logger.info("[NightlyMaintenance] ── Starting Phase 3 nightly maintenance ──")
+        logger.info("[NightlyMaintenance] ── Starting maintenance ──")
 
         results = {}
+        steps = self.steps(now_iso)
+        for number, (key, label, task) in enumerate(steps, start=1):
+            if progress:
+                progress(number, len(steps), label)
+            outcome = task()
+            results[key] = await outcome if inspect.isawaitable(outcome) else outcome
 
-        # ── Task 1: Batch decay
-        results["decayed"] = await self._task_batch_decay()
-
-        # ── Task 2: Vector index cleanup
-        results["index_removed"] = await self._task_index_cleanup()
-
-        # ── Task 3: Stale cleanup
-        results["archived"] = await self._task_stale_cleanup()
-
-        # ── Recall history older than recall_log_days (default 30)
-        results["recall_log_pruned"] = self._task_recall_log_cleanup()
-
-        # ── Task 4: Deduplication (Phase 3 new)
-        results["deduped"] = await self._task_deduplication()
-
-        # ── Task 5: Importance boost (Phase 3 new)
-        results["boosted"] = await self._task_importance_boost()
-
-        # ── Task 6: Cloud sync (Phase 3 new)
-        results["cloud"] = await self._task_cloud_sync(since_iso=now_iso)
-
-        # ── Task 7: Indexing
-        results["reindexed"] = await self._task_index_update()
-
-        # ── Task 8: Stats report
         elapsed = time.time() - start_time
         await self._task_stats_report(results, elapsed)
 

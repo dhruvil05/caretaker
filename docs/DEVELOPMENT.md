@@ -11,7 +11,8 @@ Caretaker, see the [README](../README.md).
 | `caretaker/privacy/` | On-device detection of secrets / IDs / contact details, the redact/mask/flag policy, and the stored-data scan |
 | `caretaker/projects.py` | Project scopes (`project` tool argument, `CARETAKER_PROJECT`) |
 | `caretaker/doctor.py` | Setup checks + AI-app detection used by `caretaker doctor` and the dashboard Setup page |
-| `caretaker/dashboard/api_v05.py` | Dashboard API for preview, privacy, review, bulk actions, projects, setup |
+| `caretaker/dashboard/api_v05.py` | Dashboard API for preview, privacy, review, bulk actions, projects, setup, recall history |
+| `caretaker/dashboard/settings_api.py` | Settings page (an allow-list of everyday settings; never secrets) and "Run maintenance now" |
 | `scripts/benchmark.py` | Speed and recall accuracy at 1k / 10k / … memories |
 
 Design rules worth knowing:

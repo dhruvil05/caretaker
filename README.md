@@ -252,6 +252,7 @@ the terminal, makes no outside requests, and refreshes live while you look at it
 | **Privacy** | What leaves your device, scan stored memories, the review queue, and your privacy settings |
 | **Activity** | What each AI received (which memories, why, how many tokens), recent saves, maintenance runs |
 | **Setup** | Health checks and copy-paste config for Claude Desktop, Cursor, VS Code, Windsurf and Claude Code |
+| **Settings** | Your name, search by meaning, match strictness, recall history, where summaries are made, nightly maintenance (and **Run now**), where your data lives. Secrets such as API keys are never shown here |
 
 The project picker at the top of the sidebar filters every page. The dashboard works on phones and tablets
 too, in light and dark mode.

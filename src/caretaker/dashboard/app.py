@@ -40,7 +40,7 @@ from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Route
 
 from caretaker import paths
-from caretaker.dashboard import api_v05
+from caretaker.dashboard import api_v05, settings_api
 from caretaker.storage import local_db
 
 logger = logging.getLogger(__name__)
@@ -506,6 +506,7 @@ def create_app(token: str, allowed_hosts=("127.0.0.1", "localhost")) -> Starlett
         Route("/api/memories/{id}/archive", archive_memory, methods=["POST"]),
         Route("/api/memories/{id}/restore", restore_memory, methods=["POST"]),
         *api_v05.routes(),
+        *settings_api.routes(),
     ]
     return Starlette(
         routes=routes,

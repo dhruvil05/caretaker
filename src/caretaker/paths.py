@@ -102,25 +102,47 @@ def config_path() -> Path:
     return USER_HOME_DIR / "config.json"
 
 
-def read_config_file() -> dict:
-    """Only what is in config.json (no environment overrides). {} if missing."""
+class ConfigUnreadable(Exception):
+    """config.json exists but isn't valid JSON: never overwrite it."""
+
+
+def read_config_file(strict: bool = False) -> dict:
+    """Only what is in config.json (no environment overrides). {} if missing.
+    strict=True raises ConfigUnreadable for a broken file instead of returning
+    {} — writers use it so they can't replace the user's settings with {}."""
     path = config_path()
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
     except FileNotFoundError:
         return {}
     except Exception as e:
+        if strict:
+            raise ConfigUnreadable(f"{path} could not be read ({e}). Fix or remove it first.") from e
         logger.warning(f"[paths] Could not read {path}: {e}")
         return {}
+    if not isinstance(data, dict):
+        if strict:
+            raise ConfigUnreadable(f"{path} must contain a JSON object.")
+        return {}
+    return data
 
 
 def write_config_file(config: dict) -> Path:
-    """Write config.json, creating its folder if needed."""
+    """Write config.json atomically (a crash never leaves half a file)."""
     path = config_path()
     _ensure(path.parent)
-    path.write_text(json.dumps(config, indent=2, ensure_ascii=False), encoding="utf-8")
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(config, indent=2, ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp, path)
     return path
+
+
+def update_config_file(changes: dict) -> dict:
+    """Merge `changes` into config.json, keeping everything else as it is."""
+    config = read_config_file(strict=True)
+    config.update(changes)
+    write_config_file(config)
+    return config
 
 
 def load_config() -> dict:

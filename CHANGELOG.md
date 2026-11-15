@@ -31,6 +31,16 @@
   `"recall_log": false` / `CARETAKER_RECALL_LOG=false`. Written in the same database transaction as the
   recall counts, so recall is no slower.
 
+### Settings page
+- **Settings** in the dashboard: your name, search by meaning, how closely memories must match, recall
+  history and how long to keep it, where summaries are made, nightly maintenance on/off and its time. Changes
+  save as you make them, and the page says when one only applies after your AI apps restart Caretaker.
+  Secrets (API keys, Supabase and encryption keys) are never sent to the page; settings fixed by an
+  environment variable are shown as such.
+- **Run maintenance now**, with step-by-step progress and the result; last and next run in your local time.
+- Saving settings never replaces a `config.json` that can't be read (it used to be overwritten with only the
+  new values, losing API keys), and writes are atomic.
+
 ### Fixes
 - `caretaker config set <key> false` stored the text "false" for a setting that wasn't in the config file
   yet, which then read as "on". New keys now get real true/false values, and text values written by older

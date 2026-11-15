@@ -15,11 +15,14 @@ from datetime import datetime, timedelta, timezone
 from starlette.requests import Request
 from starlette.routing import Route
 
+import logging
 import threading
 
 from caretaker import paths
 from caretaker.privacy import data_flow
 from caretaker.storage import local_db
+
+logger = logging.getLogger(__name__)
 
 _semantic = None
 _semantic_lock = threading.Lock()
@@ -34,7 +37,11 @@ def semantic_index():
         if _semantic is None or not _semantic.ready:
             from caretaker.storage.vector_db import VectorDB
             index = VectorDB(config=paths.load_config())
-            index.initialize()
+            try:
+                index.initialize()
+            except Exception as e:      # never let the index break Preview or maintenance
+                logger.warning(f"[dashboard] Search by meaning unavailable: {e}")
+                return None
             _semantic = index
         return _semantic if _semantic.ready else None
 
@@ -235,9 +242,11 @@ async def privacy_policy(request: Request):
         if not isinstance(allow, list) or not all(isinstance(a, str) for a in allow) or len(allow) > 500:
             return _error("allowlist must be a list of text (max 500)", 400)
         new["allowlist"] = [a[:500] for a in allow if a]
-    config = paths.read_config_file()
-    config["privacy"] = {**(config.get("privacy") or {}), **new}
-    paths.write_config_file(config)
+    try:
+        current = paths.read_config_file(strict=True).get("privacy") or {}
+        paths.update_config_file({"privacy": {**current, **new}})
+    except paths.ConfigUnreadable as e:
+        return _error(str(e), 409)
     return await privacy_overview(request)
 
 
