@@ -13,10 +13,11 @@ Security model — memories are personal, so:
     no outside requests, and memory text is rendered as text, never HTML.
 
 Data model:
-  - SQLite is the source of truth. The dashboard writes only to SQLite (never
-    to ChromaDB, which isn't safe to share between processes while the MCP
-    server runs). Archived memories are excluded from recall immediately;
-    edited/restored memories are re-embedded by the next maintenance run.
+  - SQLite is the source of truth, and the semantic index lives in it too, so
+    the dashboard can share it safely with running MCP servers. Archived
+    memories are excluded from recall immediately; an edited memory is
+    re-indexed right away when the search model is on disk (otherwise the MCP
+    server catches up when it next starts).
 """
 
 import json
@@ -31,6 +32,7 @@ from pathlib import Path
 from typing import Optional
 
 from starlette.applications import Starlette
+from starlette.concurrency import run_in_threadpool
 from starlette.middleware import Middleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.requests import Request
@@ -38,7 +40,7 @@ from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Route
 
 from caretaker import paths
-from caretaker.dashboard import api_v05
+from caretaker.dashboard import api_v05, settings_api
 from caretaker.storage import local_db
 
 logger = logging.getLogger(__name__)
@@ -161,8 +163,17 @@ def _parse_maintenance_log(path: Path, limit: int = 10) -> list:
     return list(reversed(runs))[:limit]
 
 
+def _vector_bytes() -> int:
+    """Space the semantic index takes inside the database."""
+    try:
+        with local_db.get_connection() as conn:
+            return conn.execute("SELECT COALESCE(SUM(LENGTH(vec)), 0) FROM memory_vectors").fetchone()[0]
+    except Exception:
+        return 0
+
+
 def _next_maintenance(config: dict) -> Optional[str]:
-    if config.get("scheduler_enabled") is False:
+    if not paths.setting_on(config, "scheduler_enabled"):
         return None
     try:
         hh, mm = str(config.get("maintenance_time", "02:00")).split(":")
@@ -274,7 +285,7 @@ async def overview(request: Request) -> Response:
             "data_dir": str(data_dir),
             "config_file": str(paths.config_path()),
             "database_bytes": _dir_size(paths.db_path(config)),
-            "vector_index_bytes": _dir_size(paths.chromadb_dir(config)),
+            "vector_index_bytes": _vector_bytes(),
         },
         "privacy": api_v05.data_flow(config),
         "maintenance": {
@@ -401,9 +412,28 @@ async def update_memory(request: Request) -> Response:
 
     if not local_db.update_memory_fields(memory_id, updates):
         return _error("Database update failed", 500)
-    body = _public_memory(local_db.get_memory_by_id(memory_id))
+    saved = local_db.get_memory_by_id(memory_id)
+    indexed = None                      # text unchanged: nothing to re-index
+    if "short" in updates or "full" in updates:
+        indexed = await run_in_threadpool(_reindex, saved)
+    body = _public_memory(saved)
     body["privacy_note"] = privacy_note
+    body["indexed"] = indexed
     return _json(body)
+
+
+def _reindex(memory: dict) -> bool:
+    """Make an edit searchable by meaning straight away (when the model is here)."""
+    try:
+        from caretaker.storage.vector_db import index_text
+        index = api_v05.semantic_index()
+        if index is None:
+            return False
+        index.upsert(memory["id"], index_text(memory.get("short"), memory.get("full")))
+        return True
+    except Exception as e:
+        logger.warning(f"[dashboard] Could not re-index {memory['id'][:8]}: {e}")
+        return False
 
 
 async def archive_memory(request: Request) -> Response:
@@ -436,16 +466,11 @@ async def activity(request: Request) -> Response:
             "SELECT id, type, status, source_agent, short, full, created_at FROM memories "
             "ORDER BY created_at DESC LIMIT 25"
         ).fetchall()]
-        used = [dict(r) for r in run(
-            "SELECT id, type, status, short, full, retrieval_count, last_used FROM memories "
-            "WHERE last_used IS NOT NULL ORDER BY last_used DESC LIMIT 25"
-        ).fetchall()]
-    for row in saves + used:
+    for row in saves:
         row["text"] = (row.pop("short", None) or row.pop("full", None) or "")[:200]
         row.pop("full", None)
     return _json({
         "recent_saves": saves,
-        "recently_recalled": used,
         "maintenance_runs": _parse_maintenance_log(paths.logs_dir(config) / "maintenance.log"),
     })
 
@@ -481,6 +506,7 @@ def create_app(token: str, allowed_hosts=("127.0.0.1", "localhost")) -> Starlett
         Route("/api/memories/{id}/archive", archive_memory, methods=["POST"]),
         Route("/api/memories/{id}/restore", restore_memory, methods=["POST"]),
         *api_v05.routes(),
+        *settings_api.routes(),
     ]
     return Starlette(
         routes=routes,

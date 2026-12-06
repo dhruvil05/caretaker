@@ -1,5 +1,74 @@
 # Changelog
 
+## 0.6.0 — 2026-11-15
+
+### Upgrading from 0.5
+- Upgrade the package as usual (`uv tool upgrade caretaker-mcp` or `pip install -U caretaker-mcp`). The
+  database is backed up and upgraded the first time Caretaker starts.
+- The first time an AI app starts Caretaker it downloads the search model (~90 MB, once) and then indexes
+  your existing memories in the background; recall uses keyword search until that's done.
+- The old `data/chromadb/` folder in your data folder is no longer used and can be deleted.
+
+### Search by meaning, for everyone
+- **On by default, light and fast.** Semantic search is now part of the core install: the same
+  all-MiniLM-L6-v2 model (identical vectors) run with ONNX Runtime instead of PyTorch, with its vectors stored
+  in the SQLite database next to the memories instead of ChromaDB. No more PyTorch, ChromaDB or
+  sentence-transformers: 59 fewer dependencies, and the whole install is 192 MB (torch alone was 518 MB).
+  The model (~90 MB) downloads once, at a pinned revision checked against SHA-256; until then, offline, or
+  with `"semantic_search": false`, Caretaker uses keyword search. `[semantic]` still installs fine.
+- **Hybrid recall.** Keyword search and search by meaning now run together and are merged by rank, instead
+  of the semantic results replacing the keyword ones. On the benchmark (1,000 memories): facts found by a
+  rare name 23% → 100%, facts found by meaning only 40% → 70% (keyword search alone: 100% / 10%).
+- **Faster.** Ready 3.3 s after start instead of 26.8 s; indexing 5.5 ms per memory instead of 83.6 ms;
+  recall 72 → 45 ms at 1,000 memories, 121 ms at 10,000 (keyword-only recall: 20 / 48 ms).
+- The token budget now only chooses full or short text per memory; it no longer drops matches (it used to
+  keep as few as one), and hot memories can be sent in full again (the selector never saw their full text).
+- Several AI apps (one server each), the dashboard and the CLI share the index safely. The dashboard's
+  Preview uses the same hybrid recall as your AI apps and says why each memory was picked; a memory edited
+  in the dashboard is searchable by meaning right away.
+- `caretaker search` uses search by meaning again (it always fell back to keywords because of a bug).
+- `caretaker doctor` shows whether search by meaning is ready. After upgrading, the old `data/chromadb/`
+  folder in your data folder is no longer used and can be deleted.
+
+### What each AI received
+- **Recall history** in the dashboard (Activity → What AIs received): for every recall, the app, the time,
+  the project, your question, how many tokens it got, and each memory sent with why ("by meaning", "by
+  words", both, or general background). Questions go through the privacy check before they are stored.
+- Kept on your device for 30 days (`recall_log_days`), cleared from the page, or switched off with
+  `"recall_log": false` / `CARETAKER_RECALL_LOG=false`. Written in the same database transaction as the
+  recall counts, so recall is no slower.
+
+### Settings page
+- **Settings** in the dashboard: your name, search by meaning, how closely memories must match, recall
+  history and how long to keep it, where summaries are made, nightly maintenance on/off and its time. Changes
+  save as you make them, and the page says when one only applies after your AI apps restart Caretaker.
+  Secrets (API keys, Supabase and encryption keys) are never sent to the page; settings fixed by an
+  environment variable are shown as such.
+- **Run maintenance now**, with step-by-step progress and the result; last and next run in your local time.
+- Saving settings never replaces a `config.json` that can't be read (it used to be overwritten with only the
+  new values, losing API keys), and writes are atomic.
+
+### Fixes
+- `caretaker config set <key> false` stored the text "false" for a setting that wasn't in the config file
+  yet, which then read as "on". New keys now get real true/false values, and text values written by older
+  versions are read correctly (`semantic_search`, `recall_log`, `scheduler_enabled`).
+- One nightly maintenance pipeline instead of two. With semantic search installed, the server used to run a
+  second, older one as well, which archived stale memories as "replaced" (they showed up in Review with
+  nothing replacing them). `MaintenanceRunner` is removed; `caretaker maintenance` and the nightly job run the
+  same pipeline.
+- Cold memories stay in the vector index, so a relevant fact that cooled down can still be found by meaning.
+- `scheduler_enabled: false` now really turns nightly maintenance off.
+- The context given to an AI no longer cuts preferences, "about" and recent-session lines mid-word: it uses
+  each memory's summary (or its leading sentences) and ends a cut line with "…". About 5% more tokens per
+  recall (484 → 511 on the benchmark), in exchange for whole thoughts instead of fragments.
+
+### Development
+- `scripts/benchmark.py` also measures semantic search (`--semantic`: startup, indexing, recall), recall
+  size in tokens, and accuracy for questions that share no words with the fact.
+- Lint check (ruff, bugs and dead code only) in CI; removed unused imports and variables.
+- Tagging `vX.Y.Z` publishes to PyPI and creates the GitHub release automatically.
+- `.gitattributes`: LF line endings on every OS.
+
 ## 0.5.0 — 2026-11-12
 
 ### Privacy

@@ -10,7 +10,6 @@ Usage:
     caretaker delete <id> --force     (skip confirmation)
 """
 
-from caretaker.paths import load_config
 import click
 from caretaker.cli.formatters import (
     print_success, print_error, print_info, print_warning,

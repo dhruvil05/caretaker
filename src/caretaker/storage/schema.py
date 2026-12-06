@@ -83,10 +83,67 @@ def _m3_fulltext(conn):
     conn.execute("INSERT INTO memories_fts(memories_fts) VALUES ('rebuild')")
 
 
+def _m4_vectors(conn):
+    """Semantic-search vectors live next to the memories (0.6; replaces ChromaDB).
+    Other processes stay in sync cheaply: `seq` only grows (replacing a vector
+    gives it a new seq), and `vector_state.removals` counts deletions, so a
+    process can tell what changed without reading the whole table."""
+    conn.executescript("""
+        CREATE TABLE IF NOT EXISTS memory_vectors (
+            seq   INTEGER PRIMARY KEY AUTOINCREMENT,
+            id    TEXT NOT NULL UNIQUE,
+            model TEXT NOT NULL,
+            text  TEXT NOT NULL,
+            vec   BLOB NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS vector_state (
+            id       INTEGER PRIMARY KEY CHECK (id = 1),
+            removals INTEGER NOT NULL
+        );
+        INSERT OR IGNORE INTO vector_state (id, removals) VALUES (1, 0);
+        CREATE TRIGGER IF NOT EXISTS memory_vectors_ad AFTER DELETE ON memory_vectors BEGIN
+            UPDATE vector_state SET removals = removals + 1 WHERE id = 1;
+        END;
+        CREATE TRIGGER IF NOT EXISTS memories_vectors_ad AFTER DELETE ON memories BEGIN
+            DELETE FROM memory_vectors WHERE id = old.id;
+        END;
+    """)
+
+
+def _m5_recall_log(conn):
+    """What each AI received (0.6): one row per recall, kept `recall_log_days`.
+    `memories` is JSON: [{"id", "how", "form"}]; `question` has already been
+    through the privacy check."""
+    conn.executescript("""
+        CREATE TABLE IF NOT EXISTS recall_log (
+            id       INTEGER PRIMARY KEY AUTOINCREMENT,
+            at       TEXT NOT NULL,
+            agent    TEXT NOT NULL,
+            project  TEXT NOT NULL DEFAULT '',
+            question TEXT,
+            tokens   INTEGER NOT NULL DEFAULT 0,
+            memories TEXT NOT NULL DEFAULT '[]'
+        );
+        CREATE INDEX IF NOT EXISTS idx_recall_log_at ON recall_log(at);
+    """)
+
+
+def _m6_repair_vector_state(conn):
+    """Databases that ran an in-development version of migration 4 have the
+    vectors table but not `vector_state` and its trigger. Everything in
+    migration 4 is idempotent, so running it again adds only what's missing."""
+    _m4_vectors(conn)
+
+
+# Never change a migration once it may have run on someone's database: its
+# number is recorded as done and it won't run again. Add a new one instead.
 MIGRATIONS = [
     (1, "initial schema", _m1_initial),
     (2, "project scopes and privacy columns", _m2_project_and_privacy),
     (3, "full-text search index", _m3_fulltext),
+    (4, "semantic search vectors", _m4_vectors),
+    (5, "recall log", _m5_recall_log),
+    (6, "repair semantic-search bookkeeping", _m6_repair_vector_state),
 ]
 LATEST_VERSION = MIGRATIONS[-1][0]
 

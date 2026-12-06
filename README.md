@@ -18,7 +18,7 @@ Agent responds with full continuity
         ↓
 Agent calls caretaker_save_message()     ← message captured after response
         ↓
-Memory stored locally (SQLite + ChromaDB)
+Memory stored locally (SQLite, with its search index)
         ↓
 Encrypted backup to Supabase (nightly)
 ```
@@ -49,11 +49,10 @@ Caretaker stores everything locally in one folder:
 
 ```
 <data folder>/
-  data/caretaker.db     ← SQLite memory store
-  data/chromadb/        ← vector index
+  data/caretaker.db     ← SQLite: memories and their search index
   logs/                 ← caretaker.log (MCP server), maintenance.log
   exports/              ← default location for `caretaker export`
-  cache/                ← downloaded models (Hugging Face, sentence-transformers, torch)
+  cache/models/         ← the search-by-meaning model (~90 MB, downloaded once)
 ```
 
 Nothing leaves your machine unless you turn it on:
@@ -76,23 +75,28 @@ To store data somewhere else, set `data_dir` in `config.json` (absolute, or rela
 From PyPI (once published) or straight from a local checkout:
 
 ```bash
-uv tool install "caretaker-mcp[semantic]"          # from PyPI
-uv tool install "C:\path\to\caretaker[semantic]"   # from a local checkout
+uv tool install caretaker-mcp                # from PyPI
+uv tool install "C:\path\to\caretaker"      # from a local checkout
 ```
 
 This puts two commands on your PATH: `caretaker` (CLI and dashboard) and `caretaker-mcp` (the MCP server). You can also run the server without installing: `uvx caretaker-mcp`.
 
-**Pick the features you want.** The core install is small and covers the MCP server, CLI, dashboard and keyword search. Heavier features are extras:
+**Search by meaning is included.** Caretaker finds memories by their words *and* by their meaning
+("Which foods should I avoid?" finds "I'm allergic to peanuts"). It runs on your device: the first time an
+AI app starts Caretaker it downloads a small model (~90 MB, once, checked against a fixed hash); until then,
+and whenever you're offline, it uses keyword search. To use keywords only, set `"semantic_search": false`.
+
+Optional extras:
 
 | Extra | Adds | Notes |
 |---|---|---|
-| `semantic` | Vector search (ChromaDB + sentence-transformers) | Recommended for better recall. Large: pulls in PyTorch |
 | `nlp` | spaCy for better on-device summaries | Then run `python -m spacy download en_core_web_sm` |
 | `anthropic` | Summaries by Claude Haiku | Sends memory text to Anthropic's API |
 | `cloud` | Encrypted backup to Supabase | |
 | `all` | Everything above | |
 
-Combine them like `caretaker-mcp[semantic,nlp]`. Without `semantic`, Caretaker uses keyword search.
+Combine them like `caretaker-mcp[nlp,cloud]`. (`[semantic]` from earlier versions still works; it's now
+part of the core install.)
 
 ### Option B — Develop from a source checkout
 
@@ -246,8 +250,9 @@ the terminal, makes no outside requests, and refreshes live while you look at it
 | **Preview** | Type a message and see exactly what an AI would receive from Caretaker, and why each memory was picked (nothing is saved or counted) |
 | **Review** | Memories Caretaker replaced with newer facts (undo if it got it wrong) and memories not used for 60 days |
 | **Privacy** | What leaves your device, scan stored memories, the review queue, and your privacy settings |
-| **Activity** | Recent saves, recent recalls, maintenance runs |
+| **Activity** | What each AI received (which memories, why, how many tokens), recent saves, maintenance runs |
 | **Setup** | Health checks and copy-paste config for Claude Desktop, Cursor, VS Code, Windsurf and Claude Code |
+| **Settings** | Your name, search by meaning, match strictness, recall history, where summaries are made, nightly maintenance (and **Run now**), where your data lives. Secrets such as API keys are never shown here |
 
 The project picker at the top of the sidebar filters every page. The dashboard works on phones and tablets
 too, in light and dark mode.
@@ -281,6 +286,10 @@ Everything you tell an AI can become a memory, and memories are recalled into fu
 
 The save confirmation says what happened (e.g. *Memory saved (privacy: 1 Anthropic API key redacted)*). Text
 being recalled is checked again before it reaches an AI, and so are imports, cloud restores and dashboard edits.
+
+**Recall history.** The dashboard's Activity page shows what each AI received: the app, your question (after
+the same privacy check), and which memories were sent and why. It stays on your device, is kept for 30 days
+(`recall_log_days`), can be cleared from the page, and turned off with `caretaker config set recall_log false`.
 
 Change any of this in the dashboard (Privacy → Settings) or in `config.json`:
 
@@ -387,9 +396,11 @@ database, search, privacy settings and which AI apps have Caretaker configured, 
 **MCP not showing in Claude Desktop**  
 Check `claude_desktop_config.json` paths. All backslashes must be doubled (`\\`). Restart Claude Desktop after any config change.
 
-**ChromaDB index empty after restart**  
-Run `caretaker maintenance` to trigger a reindex. Memories still waiting for a summary are also summarised
-and re-indexed the next time the server starts.
+**Search by meaning not working**  
+`caretaker doctor` says whether its model is downloaded. It downloads when an AI app starts Caretaker; if it
+stays missing, check your internet connection or proxy. Memories saved meanwhile are indexed automatically
+once it's there. After upgrading from 0.5 you can delete the old `data/chromadb/` folder in your data folder:
+0.6 no longer uses it.
 
 **Compression not working**  
 `caretaker doctor` shows how many memories are waiting for a summary. Summaries are made in the background

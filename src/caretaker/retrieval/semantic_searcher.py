@@ -7,7 +7,7 @@ Ranking formula: final_score = semantic_score × temp_weight × importance × re
 import time
 import math
 import logging
-from typing import List, Dict, Optional
+from typing import List, Dict
 
 from caretaker.memory.temperature_engine import get_search_tiers
 
@@ -22,8 +22,8 @@ TEMPERATURE_WEIGHTS: Dict[str, float] = {
 }
 
 # Cosine distance → similarity conversion
-# ChromaDB returns distance (0=identical, 2=opposite for cosine)
-# We convert: similarity = 1 - (distance / 2)
+# The index returns cosine distance (0 = identical, 2 = opposite);
+# similarity = 1 - distance / 2, i.e. (1 + cosine) / 2.
 def _distance_to_similarity(distance: float) -> float:
     return max(0.0, 1.0 - (distance / 2.0))
 
@@ -111,7 +111,7 @@ class SemanticSearcher:
             if not record:
                 continue
             # SQLite is the source of truth: a memory deleted (archived) there
-            # must never be recalled, even if its vector is still in ChromaDB.
+            # must never be recalled, even if its vector is still indexed.
             if record.get("status") == "ARCHIVED":
                 continue
 
@@ -155,8 +155,7 @@ class SemanticSearcher:
             relevance_score = semantic_sim * temp_modifier * importance_modifier * recency_modifier
 
             ranked.append({
-                **record,
-                "short": hit.get("short", ""),
+                **record,          # its own summary (None until made; recall fills a quick one)
                 "relevance_score": round(relevance_score, 6),
                 "semantic_similarity": round(semantic_sim, 4),
             })

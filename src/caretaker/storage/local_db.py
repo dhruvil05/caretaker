@@ -1,10 +1,10 @@
 from caretaker.paths import db_path
 import sqlite3
 import json
-import os
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Optional
 
 logger = logging.getLogger(__name__)
 
@@ -504,16 +504,23 @@ def get_top_memories(limit: int = 5, temperatures=("PRIORITY_HOT", "HOT", "WARM"
         return [dict(r) for r in conn.execute(sql, args).fetchall()]
 
 
-def record_recalls(recalls: list) -> None:
+def record_recalls(recalls: list, log: Optional[dict] = None) -> None:
     """
-    0.5: record that memories were given to an agent — one transaction instead
-    of several connections per memory. `recalls` is a list of
-    (memory_id, new_temperature_or_None).
+    Record that memories were given to an agent, in one transaction: the
+    counts and temperatures, plus (0.6) the recall-log entry if there is one.
+    `recalls` is a list of (memory_id, new_temperature_or_None); `log` has
+    agent, project, question, tokens and memories (a list of dicts).
     """
-    if not recalls:
+    if not recalls and not log:
         return
     now = datetime.now(timezone.utc).isoformat()
     with get_connection() as conn:
+        if log:
+            conn.execute(
+                "INSERT INTO recall_log (at, agent, project, question, tokens, memories) VALUES (?, ?, ?, ?, ?, ?)",
+                (now, log["agent"], log.get("project") or "", log.get("question"), int(log.get("tokens") or 0),
+                 json.dumps(log.get("memories") or [])),
+            )
         for memory_id, new_temp in recalls:
             conn.execute(
                 "UPDATE memories SET retrieval_count = retrieval_count + 1, last_used = ?, "
@@ -574,3 +581,35 @@ def get_duplicate_candidates(since: str = None) -> list:
     with get_connection() as conn:
         rows = conn.execute(sql, args).fetchall()
     return [dict(r) for r in rows]
+
+
+# ── Recall log (0.6) ───────────────────────────────────────────────────────────
+
+def recall_log_page(limit: int = 30, offset: int = 0, project: Optional[str] = None) -> tuple:
+    """(entries newest first, total). project None = all, '' = global only."""
+    where, args = ("WHERE project = ?", [project]) if project is not None else ("", [])
+    with get_connection() as conn:
+        total = conn.execute(f"SELECT COUNT(*) FROM recall_log {where}", args).fetchone()[0]
+        rows = conn.execute(f"SELECT * FROM recall_log {where} ORDER BY id DESC LIMIT ? OFFSET ?",
+                            [*args, int(limit), int(offset)]).fetchall()
+    entries = []
+    for r in rows:
+        entry = dict(r)
+        try:
+            entry["memories"] = json.loads(entry["memories"] or "[]")
+        except ValueError:
+            entry["memories"] = []
+        entries.append(entry)
+    return entries, total
+
+
+def clear_recall_log() -> int:
+    with get_connection() as conn:
+        return conn.execute("DELETE FROM recall_log").rowcount
+
+
+def prune_recall_log(days: int) -> int:
+    """Delete entries older than `days` days."""
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=max(0, int(days)))).isoformat()
+    with get_connection() as conn:
+        return conn.execute("DELETE FROM recall_log WHERE at < ?", (cutoff,)).rowcount

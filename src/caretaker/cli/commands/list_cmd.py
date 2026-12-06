@@ -14,7 +14,7 @@ Usage:
 import click
 from caretaker.cli.formatters import (
     format_list_header, format_memory_row,
-    print_info, print_warning, GREY, RESET, BOLD
+    print_info, print_warning, GREY, RESET
 )
 
 

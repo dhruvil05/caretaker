@@ -314,7 +314,7 @@ function setProject(value) {
 
 // ── Shared UI building blocks ───────────────────────────────────────────────
 // Per-page UI state that survives re-renders (sub-tabs, "show more" counts).
-const ui = { shown: {}, review: "replaced", privacy: "queue", activity: "saves", setupApp: 0 };
+const ui = { shown: {}, review: "replaced", privacy: "queue", activity: "recalls", setupApp: 0, openRecalls: new Set() };
 
 const sensitivityBadge = (m) => m.sensitivity === "redacted" ? h("span", { class: "tag tag-redacted", title: "Sensitive text was removed" }, "redacted")
   : m.sensitivity === "flagged" ? h("span", { class: "tag tag-flagged", title: "Needs a privacy review" }, "review") : null;
@@ -578,14 +578,18 @@ function renderDetail(m) {
       lastSaveNote = "";
       await fn(); live.detailDirty = false; await renderMemories({ gen: ++live.gen });
       const n = document.querySelector(".detail .notice");
-      if (n) { n.className = "notice ok"; n.textContent = okMsg + (lastSaveNote ? ` Privacy: ${lastSaveNote}.` : ""); }
+      const msg = typeof okMsg === "function" ? okMsg() : okMsg;
+      if (n) { n.className = "notice ok"; n.textContent = msg + (lastSaveNote ? ` Privacy: ${lastSaveNote}.` : ""); }
     }
     catch (e) { notice.className = "notice err"; notice.textContent = e.message; }
   };
+  let indexed = null;
   const save = () => act(() => api(`/api/memories/${encodeURIComponent(m.id)}`, {
     method: "PATCH", body: JSON.stringify({ short: short.value, full: full.value, importance: Number(importance.value),
                                            project: project.value, type: type.value }),
-  }).then((r) => { lastSaveNote = r.privacy_note || ""; }), "Saved. Search catches up at the next maintenance run.");
+  }).then((r) => { lastSaveNote = r.privacy_note || ""; indexed = r.indexed; }),
+  // indexed: true = searchable by meaning now; false = model not here yet; null = text unchanged
+  () => (indexed === false ? "Saved. Matching by meaning catches up once its model is downloaded." : "Saved."));
   const archived = m.status === "ARCHIVED";
   const toggle = () => act(() => api(`/api/memories/${encodeURIComponent(m.id)}/${archived ? "restore" : "archive"}`, { method: "POST" }),
     archived ? "Restored. It can be recalled again." : "Archived. AIs will no longer recall it.");
@@ -824,37 +828,82 @@ async function renderPrivacy(opts = {}) {
 
 // ── Activity ────────────────────────────────────────────────────────────────
 async function renderActivity(opts = {}) {
-  const d = await api(withProject("/api/activity"));
-  if (!shouldDraw("activity", [d, ui.activity, ui.shown], opts)) return false;
+  const want = Math.min(100, ui.shown.recalls || 20);
+  const [d, r] = await Promise.all([api(withProject("/api/activity")), api(withProject(`/api/recalls?limit=${want}`))]);
+  if (!shouldDraw("activity", [d, r, ui.activity, ui.shown], opts)) return false;
   const tabs = segmented("Activity lists", [
+    ["recalls", "What AIs received", r.total],
     ["saves", "Recently saved", d.recent_saves.length],
-    ["recalls", "Recently recalled", d.recently_recalled.length],
     ["maintenance", "Maintenance", d.maintenance_runs.length],
   ], ui.activity, (v) => { ui.activity = v; userRender(); });
 
   let body;
-  if (ui.activity === "saves") {
+  if (ui.activity === "recalls") {
+    body = recallHistory(r, want);
+  } else if (ui.activity === "saves") {
     body = card("Recently saved", "Newest memories first", moreList("activity-saves", d.recent_saves, (m) => h("li", {},
       h("div", { class: "meta" }, typeTag(m.type), `${fmtWhen(m.created_at)} · via ${m.source_agent || "app"}`),
       h("div", { class: "clamp-2" }, m.text)), 10, "Nothing saved yet"));
-  } else if (ui.activity === "recalls") {
-    body = card("Recently recalled", "Memories recently given to an AI", moreList("activity-recalls", d.recently_recalled, (m) => h("li", {},
-      h("div", { class: "meta" }, typeTag(m.type), `${fmtWhen(m.last_used)} · ${nf.format(m.retrieval_count || 0)} recalls`),
-      h("div", { class: "clamp-2" }, m.text)), 10, "Nothing recalled yet"));
   } else {
     body = card("Maintenance runs", "Nightly clean-up: cooling down, archiving, merging duplicates, re-indexing",
       d.maintenance_runs.length ? tableWrap(h("table", {}, h("thead", {}, h("tr", {},
           h("th", {}, "Run"), h("th", { class: "num" }, "Cooled"), h("th", { class: "num" }, "Archived"),
           h("th", { class: "num" }, "Merged"), h("th", { class: "num" }, "Re-indexed"), h("th", { class: "num" }, "Took"))),
-        h("tbody", {}, d.maintenance_runs.map((r) => {
-          const v = r.values, pick = (...keys) => { for (const k of Object.keys(v)) if (keys.some((x) => k.toLowerCase().startsWith(x))) return v[k]; return "—"; };
-          return h("tr", {}, h("td", {}, r.time), h("td", { class: "num" }, pick("decay")), h("td", { class: "num" }, pick("stale", "archiv")),
+        h("tbody", {}, d.maintenance_runs.map((run) => {
+          const v = run.values, pick = (...keys) => { for (const k of Object.keys(v)) if (keys.some((x) => k.toLowerCase().startsWith(x))) return v[k]; return "—"; };
+          return h("tr", {}, h("td", {}, run.time), h("td", { class: "num" }, pick("decay")), h("td", { class: "num" }, pick("stale", "archiv")),
             h("td", { class: "num" }, pick("dedup", "merge", "duplicate")), h("td", { class: "num" }, pick("reindex")), h("td", { class: "num" }, pick("elapsed")));
         }))))
         : h("p", { class: "empty" }, "Maintenance hasn't run yet. It runs nightly, or with `caretaker maintenance`."));
   }
-  view().replaceChildren(...page("Activity", "What Caretaker saved, what it gave to AIs, and nightly clean-up.", tabs, body));
+  view().replaceChildren(...page("Activity", "What AIs received from Caretaker, what it saved, and nightly clean-up.", tabs, body));
   return true;
+}
+
+// How a recalled memory was found, in plain words.
+const HOW = { "meaning+keywords": "meaning + words", meaning: "by meaning", keywords: "by words", background: "background" };
+
+function recallHistory(r, shown) {
+  const clear = r.total ? h("button", {
+    class: "btn small", type: "button",
+    onclick: async () => {
+      if (!confirm(`Delete all ${nf.format(r.total)} entries of recall history? Your memories stay as they are.`)) return;
+      await api("/api/recalls", { method: "DELETE" });
+      ui.shown.recalls = 0;
+      userRender();
+    },
+  }, "Clear history") : null;
+  const sub = r.enabled
+    ? `Each time an AI asked for context: what it got and why. Kept for ${r.days} days.`
+    : "Recall history is off, so new recalls aren't listed. Turn it on with: caretaker config set recall_log true";
+  if (!r.items.length) {
+    return cardWithAction("What each AI received", sub, clear, h("p", { class: "empty" },
+      r.enabled ? "Nothing yet. Entries appear here when an AI asks Caretaker for context." : "Nothing to show."));
+  }
+  const entry = (e) => {
+    const n = e.memories.length;
+    return h("li", { class: "recall" },
+      h("div", { class: "meta" }, h("span", { class: "tag tag-app" }, e.agent), h("span", {}, fmtWhen(e.at)),
+        projectTag(e.project),
+        h("span", {}, `${n ? `${n} memor${n === 1 ? "y" : "ies"}` : "profile only"} · ~${nf.format(e.tokens)} tokens`)),
+      e.question ? h("div", { class: "recall-q clamp-2" }, `“${e.question}”`) : null,
+      n ? h("details", {
+        class: "recall-mems", open: ui.openRecalls.has(e.id),
+        ontoggle: (ev) => (ev.target.open ? ui.openRecalls.add(e.id) : ui.openRecalls.delete(e.id)),
+      },
+        h("summary", {}, "Show memories"),
+        h("ul", {}, e.memories.map((m) => h("li", {},
+          h("span", { class: `how${m.how.includes("meaning") ? " meaning" : ""}` }, HOW[m.how] || m.how),
+          h("span", { class: "clamp-2" }, m.status === "DELETED" ? "(this memory was deleted since)" : m.text)))))
+        : null);
+  };
+  const rest = r.total - r.items.length;
+  return cardWithAction("What each AI received", sub, clear,
+    h("ul", { class: "list" }, r.items.map(entry)),
+    rest > 0 && shown < 100 ? h("div", { class: "more-row" }, h("button", {
+      class: "btn", type: "button", onclick: () => { ui.shown.recalls = shown + 20; userRender(); },
+    }, `Show ${Math.min(20, rest)} more · ${nf.format(rest)} left`))
+      : rest > 0 ? h("p", { class: "muted small more-row" }, `Showing the newest 100 of ${nf.format(r.total)}.`) : null);
 }
 
 // ── Setup ───────────────────────────────────────────────────────────────────
@@ -896,10 +945,166 @@ async function renderSetup(opts = {}) {
   return true;
 }
 
+// ── Settings ────────────────────────────────────────────────────────────────
+// Everyday settings, saved as you change them, plus "Run maintenance now".
+const RESTART_NOTE = "Saved. Applies the next time your AI apps start Caretaker.";
+let maintenancePoll = null;
+let settingsNote = null;          // { ok, text } — survives the redraw after a save
+
+async function saveSetting(key, value) {
+  try {
+    const r = await api("/api/settings", { method: "PUT", body: JSON.stringify({ [key]: value }) });
+    settingsNote = { ok: true, text: r.restart_needed.length ? RESTART_NOTE : "Saved." };
+  } catch (e) {
+    settingsNote = { ok: false, text: e.message };
+  }
+  live.lastSig = {};
+  userRender();                   // some switches show or hide other settings
+}
+
+function settingRow(name, hint, control) {
+  return h("div", { class: "setting-row" },
+    h("div", {}, h("strong", {}, name), hint ? h("div", { class: "muted small" }, hint) : null),
+    h("div", { class: "setting-control" }, control));
+}
+
+function utcToLocal(hhmm) {
+  const [hh, mm] = hhmm.split(":").map(Number);
+  return new Date(Date.UTC(2000, 0, 1, hh, mm)).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
+// "2026-11-15 03:44:52 UTC" (maintenance log) or ISO → local date and time.
+function localDateTime(value) {
+  const d = new Date(String(value).replace(" UTC", "Z").replace(" ", "T"));
+  return Number.isNaN(d.getTime()) ? String(value) : d.toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+}
+
+function maintenanceStatus(m) {
+  if (m.running) {
+    const pct = m.steps ? Math.round(((m.step - 1) / m.steps) * 100) : 0;
+    return h("div", { class: "run-status", "aria-live": "polite" },
+      h("div", { class: "progress", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": String(pct) },
+        h("span", { style: `width: ${pct}%` })),
+      h("div", { class: "muted small" }, m.steps ? `Step ${m.step} of ${m.steps} · ${m.label}…` : "Starting…"));
+  }
+  const parts = [];
+  if (m.error) parts.push(h("p", { class: "notice err" }, `The last run stopped: ${m.error}`));
+  const last = m.last_run;
+  if (last) {
+    const v = last.values || {};
+    const pick = (...keys) => { for (const k of Object.keys(v)) if (keys.some((x) => k.toLowerCase().startsWith(x))) return v[k]; return null; };
+    const facts = [["cooled", pick("decay")], ["archived", pick("stale", "archiv")], ["merged", pick("dedup")],
+      ["indexed", pick("reindex")]].filter(([, n]) => n !== null).map(([what, n]) => `${what} ${n}`);
+    parts.push(h("p", { class: "small" }, h("strong", {}, "Last run: "), localDateTime(last.time),
+      facts.length ? ` · ${facts.join(" · ")}` : "", pick("elapsed") ? ` · took ${pick("elapsed")}` : ""));
+  } else {
+    parts.push(h("p", { class: "muted small" }, "Maintenance hasn't run yet."));
+  }
+  if (m.next_run) parts.push(h("p", { class: "muted small" }, `Next run: ${localDateTime(m.next_run)}`));
+  return h("div", { class: "run-status" }, parts);
+}
+
+function watchMaintenance() {
+  if (maintenancePoll) return;
+  maintenancePoll = setInterval(async () => {
+    let m;
+    try { m = await api("/api/maintenance"); } catch (_) { return; }
+    const box = document.querySelector(".run-status");
+    if (box) box.replaceWith(maintenanceStatus(m));
+    if (!m.running) {
+      clearInterval(maintenancePoll);
+      maintenancePoll = null;
+      live.lastSig = {};
+      if (currentRender === renderSettings) userRender();
+    }
+  }, 700);
+}
+
+async function renderSettings(opts = {}) {
+  const d = await api("/api/settings");
+  if (!shouldDraw("settings", [d], opts)) return false;
+  const v = d.values;
+  const notice = h("p", { class: `notice${settingsNote ? (settingsNote.ok ? " ok" : " err") : ""}`, role: "status" },
+    settingsNote ? settingsNote.text : "");
+  const lockedHint = (key) => (d.locked[key] ? `Set by ${d.locked[key]}; change it there.` : null);
+  const save = (key, value) => saveSetting(key, value);
+
+  const toggle = (key, label) => h("input", {
+    type: "checkbox", class: "switch", role: "switch", "aria-label": label, checked: v[key],
+    disabled: Boolean(d.locked[key]), onchange: (e) => save(key, e.target.checked),
+  });
+  const select = (key, label, options) => h("select", {
+    class: "field", "aria-label": label, disabled: Boolean(d.locked[key]),
+    onchange: (e) => save(key, typeof v[key] === "number" ? Number(e.target.value) : e.target.value),
+  }, options.map(([value, text]) => h("option", { value: String(value), selected: String(value) === String(v[key]) }, text)));
+
+  const name = h("input", {
+    class: "field", value: v.user_handle, maxlength: "60", placeholder: "e.g. Sam", "aria-label": "Your name",
+    disabled: Boolean(d.locked.user_handle),
+    onchange: (e) => save("user_handle", e.target.value),
+    onkeydown: (e) => { if (e.key === "Enter") e.target.blur(); },
+  });
+  const matchOptions = [[0.55, "Loose — more memories"], [0.6, "Balanced (recommended)"], [0.7, "Strict — only close matches"]];
+  if (!matchOptions.some(([x]) => x === v.min_relevance)) matchOptions.push([v.min_relevance, `Custom (${v.min_relevance})`]);
+
+  const recall = card("Search and recall", "How Caretaker finds memories for your AI apps.",
+    settingRow("Your name", lockedHint("user_handle") || "How AIs refer to you in the notes they get.", name),
+    settingRow("Search by meaning",
+      lockedHint("semantic_search") || (v.semantic_search
+        ? (d.search_model_ready ? "On. Finds memories by what they mean, not only their words. Runs on this device."
+          : "On. Its model (~90 MB) downloads the next time an AI app starts Caretaker; keyword search until then.")
+        : "Off: memories are found by their words only."),
+      toggle("semantic_search", "Search by meaning")),
+    settingRow("How closely memories must match", "Applies to search by meaning.",
+      select("min_relevance", "How closely memories must match", matchOptions)),
+    settingRow("Recall history", lockedHint("recall_log") || "Keep a list of what each AI received (Activity page). Stays on this device.",
+      toggle("recall_log", "Recall history")),
+    v.recall_log ? settingRow("Keep recall history for", null,
+      select("recall_log_days", "Keep recall history for", [[7, "7 days"], [30, "30 days"], [90, "90 days"], [365, "1 year"]])) : null);
+
+  const haiku = v.compression_model !== "local";
+  const summaries = card("Summaries", "Each memory gets a short summary that is used when recalling it.",
+    settingRow("Summaries are made",
+      haiku ? (d.anthropic_key_set ? "By Claude Haiku: memory text is sent to Anthropic to summarise it."
+        : "Needs an Anthropic API key (anthropic_api_key in the settings file, or ANTHROPIC_API_KEY). Until then summaries are made on this device.")
+        : "On this device. Nothing is sent anywhere.",
+      select("compression_model", "Summaries are made", [["local", "On this device (private)"],
+        ["claude-haiku-4-5-20251001", "By Anthropic's API (Claude Haiku)"]])));
+
+  const time = h("input", {
+    type: "time", class: "field", value: v.maintenance_time, "aria-label": "Maintenance time (UTC)",
+    disabled: Boolean(d.locked.maintenance_time), onchange: (e) => e.target.value && save("maintenance_time", e.target.value),
+  });
+  const runBtn = h("button", {
+    class: "btn primary", type: "button", disabled: d.maintenance.running,
+    onclick: async () => {
+      runBtn.disabled = true;
+      try { await api("/api/maintenance/run", { method: "POST" }); } catch (e) { settingsNote = { ok: false, text: e.message }; userRender(); return; }
+      watchMaintenance();
+    },
+  }, d.maintenance.running ? "Running…" : "Run now");
+  const maintenance = cardWithAction("Maintenance",
+    "Cools down unused memories, archives faded ones, merges duplicates and keeps search up to date.", runBtn,
+    settingRow("Run every night", lockedHint("scheduler_enabled") || (v.scheduler_enabled
+      ? "While an AI app has Caretaker running." : "Off: run it here whenever you like."), toggle("scheduler_enabled", "Run every night")),
+    v.scheduler_enabled ? settingRow("At (UTC)", lockedHint("maintenance_time") || `${utcToLocal(v.maintenance_time)} your time`, time) : null,
+    maintenanceStatus(d.maintenance));
+  if (d.maintenance.running) watchMaintenance();
+
+  const data = card("Your data", "Everything Caretaker keeps is on this computer.",
+    h("dl", { class: "paths" },
+      h("dt", {}, "Data folder"), h("dd", { class: "mono" }, d.data_dir),
+      h("dt", {}, "Settings file"), h("dd", { class: "mono" }, d.config_file)),
+    h("p", { class: "muted small" }, "To keep your data somewhere else, set data_dir in the settings file (or CARETAKER_DATA_DIR) and restart your AI apps."));
+
+  view().replaceChildren(...page("Settings", "Changes save as you make them.", null, notice, recall, summaries, maintenance, data));
+  return true;
+}
+
 // ── Router ──────────────────────────────────────────────────────────────────
 const ROUTES = {
   overview: renderOverview, memories: renderMemories, preview: renderPreview, review: renderReview,
-  privacy: renderPrivacy, activity: renderActivity, setup: renderSetup,
+  privacy: renderPrivacy, activity: renderActivity, setup: renderSetup, settings: renderSettings,
 };
 
 function showError(e) {

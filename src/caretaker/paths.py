@@ -6,11 +6,10 @@ Everything stays on the user's own device. Caretaker writes into ONE data
 directory:
 
     <data_dir>/
-        data/caretaker.db        SQLite memory store (source of truth)
-        data/chromadb/           ChromaDB vector index
+        data/caretaker.db        SQLite: memories (source of truth) and their search vectors
         logs/                    caretaker.log (MCP server), maintenance.log
         exports/                 default location for `caretaker export`
-        cache/                   downloaded models (Hugging Face / sentence-transformers / torch)
+        cache/models/            the search-by-meaning model (downloaded once)
 
 Default locations
 -----------------
@@ -66,8 +65,20 @@ ENV_SETTINGS = {
     "CARETAKER_ENCRYPT_KEY": "encrypt_key",
     "CARETAKER_MAINTENANCE_TIME": "maintenance_time",
     "CARETAKER_SCHEDULER_ENABLED": "scheduler_enabled",
+    "CARETAKER_SEMANTIC_SEARCH": "semantic_search",
+    "CARETAKER_RECALL_LOG": "recall_log",
 }
-_BOOL_SETTINGS = {"scheduler_enabled"}
+_BOOL_SETTINGS = {"scheduler_enabled", "semantic_search", "recall_log"}
+_OFF_WORDS = {"false", "0", "no", "off"}
+
+
+def setting_on(config: dict, key: str, default: bool = True) -> bool:
+    """An on/off setting. Also accepts "false"/"no"/"off"/"0" written as text
+    (older `caretaker config set` stored new keys as strings)."""
+    value = config.get(key, default)
+    if isinstance(value, str):
+        return value.strip().lower() not in _OFF_WORDS
+    return bool(value)
 
 
 def _expand(path_str: str) -> Path:
@@ -91,25 +102,47 @@ def config_path() -> Path:
     return USER_HOME_DIR / "config.json"
 
 
-def read_config_file() -> dict:
-    """Only what is in config.json (no environment overrides). {} if missing."""
+class ConfigUnreadable(Exception):
+    """config.json exists but isn't valid JSON: never overwrite it."""
+
+
+def read_config_file(strict: bool = False) -> dict:
+    """Only what is in config.json (no environment overrides). {} if missing.
+    strict=True raises ConfigUnreadable for a broken file instead of returning
+    {} — writers use it so they can't replace the user's settings with {}."""
     path = config_path()
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
     except FileNotFoundError:
         return {}
     except Exception as e:
+        if strict:
+            raise ConfigUnreadable(f"{path} could not be read ({e}). Fix or remove it first.") from e
         logger.warning(f"[paths] Could not read {path}: {e}")
         return {}
+    if not isinstance(data, dict):
+        if strict:
+            raise ConfigUnreadable(f"{path} must contain a JSON object.")
+        return {}
+    return data
 
 
 def write_config_file(config: dict) -> Path:
-    """Write config.json, creating its folder if needed."""
+    """Write config.json atomically (a crash never leaves half a file)."""
     path = config_path()
     _ensure(path.parent)
-    path.write_text(json.dumps(config, indent=2, ensure_ascii=False), encoding="utf-8")
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(config, indent=2, ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp, path)
     return path
+
+
+def update_config_file(changes: dict) -> dict:
+    """Merge `changes` into config.json, keeping everything else as it is."""
+    config = read_config_file(strict=True)
+    config.update(changes)
+    write_config_file(config)
+    return config
 
 
 def load_config() -> dict:
@@ -154,17 +187,6 @@ def data_dir(config: Optional[dict] = None) -> Path:
 
 def db_path(config: Optional[dict] = None) -> Path:
     return _ensure(data_dir(config) / "data") / "caretaker.db"
-
-
-def chromadb_dir(config: Optional[dict] = None) -> Path:
-    if config is None:
-        config = read_config_file()
-    if (config.get("database") or {}).get("chromadb_path"):
-        logger.warning(
-            "[paths] config.json 'database.chromadb_path' is no longer used — "
-            "ChromaDB lives in <data_dir>/data/chromadb. Set 'data_dir' instead."
-        )
-    return _ensure(data_dir(config) / "data" / "chromadb")
 
 
 def logs_dir(config: Optional[dict] = None) -> Path:

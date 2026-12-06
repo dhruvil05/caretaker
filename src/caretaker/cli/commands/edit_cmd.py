@@ -11,14 +11,12 @@ Usage:
     caretaker edit <id> --field full
 """
 
-from caretaker.paths import load_config
 import click
 import tempfile
 import subprocess
 import os
 from caretaker.cli.formatters import (
-    print_success, print_error, print_info, print_warning, confirm,
-    GREY, RESET, BOLD
+    print_success, print_error, print_info, print_warning, GREY, RESET
 )
 
 
@@ -55,29 +53,29 @@ def edit_cmd(memory_id, field):
 
     # Build editor content
     edit_lines = [
-        f"# Caretaker Memory Editor",
+        "# Caretaker Memory Editor",
         f"# ID: {mem_id}",
         f"# Type: {mem_type}",
-        f"# Lines starting with # are ignored.",
-        f"# Save and close the editor to apply changes.",
-        f"#",
+        "# Lines starting with # are ignored.",
+        "# Save and close the editor to apply changes.",
+        "#",
     ]
 
     if field in ("short", "both"):
         edit_lines += [
-            f"# ── SHORT (max ~60 tokens) ────────────────────────────────",
-            f"[SHORT]",
+            "# ── SHORT (max ~60 tokens) ────────────────────────────────",
+            "[SHORT]",
             mem.get("short") or "",
-            f"[/SHORT]",
-            f"#",
+            "[/SHORT]",
+            "#",
         ]
 
     if field in ("full", "both"):
         edit_lines += [
-            f"# ── FULL (max ~300 tokens) ────────────────────────────────",
-            f"[FULL]",
+            "# ── FULL (max ~300 tokens) ────────────────────────────────",
+            "[FULL]",
             mem.get("full") or "",
-            f"[/FULL]",
+            "[/FULL]",
         ]
 
     original_content = "\n".join(edit_lines)

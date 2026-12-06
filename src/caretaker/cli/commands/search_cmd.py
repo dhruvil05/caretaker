@@ -10,12 +10,11 @@ Usage:
     caretaker search "editor preferences" --limit 5
 """
 
-from caretaker.paths import load_config, chromadb_dir
+from caretaker.paths import load_config
 import click
 from caretaker.cli.formatters import (
     format_list_header, format_search_result,
-    print_info, print_warning, print_error,
-    GREY, RESET, BOLD, CYAN
+    print_info, print_warning, GREY, RESET, BOLD, CYAN
 )
 
 
@@ -33,20 +32,15 @@ def search_cmd(query, limit):
     try:
         from caretaker.storage.vector_db import VectorDB
         from caretaker.retrieval.semantic_searcher import SemanticSearcher
-        from pathlib import Path
-        import json
 
-        config = load_config()
+        from caretaker.storage import local_db
 
-        chromadb_path = str(chromadb_dir(config))
-        vector_db = VectorDB(persist_directory=chromadb_path)
+        vector_db = VectorDB(config=load_config())     # never downloads from the CLI
         vector_db.initialize()
-
-        searcher = SemanticSearcher(vector_db=vector_db, config=config)
-        raw_results = searcher.search(query=query, n_results=limit)
-
-        semantic_results = raw_results
-        search_mode      = "semantic"
+        if vector_db.ready:
+            searcher = SemanticSearcher(vector_db=vector_db, local_db=local_db)
+            semantic_results = searcher.search(query=query, n_results=limit, force_include_cold=True)
+            search_mode      = "semantic"
 
     except Exception as e:
         semantic_error = e
@@ -57,7 +51,7 @@ def search_cmd(query, limit):
         from caretaker.storage.local_db import search_memories_by_keyword
         results = search_memories_by_keyword(query, limit=limit)
         if semantic_error:
-            print_warning(f"ChromaDB unavailable — using keyword search. ({semantic_error})")
+            print_warning(f"Semantic search unavailable — using keyword search. ({semantic_error})")
     else:
         results = semantic_results
 

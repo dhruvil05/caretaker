@@ -15,7 +15,7 @@ ADDITIVE types (multiple truths can coexist):
 """
 
 import logging
-from typing import List, Dict, Optional, Tuple
+from typing import List, Dict, Tuple
 
 logger = logging.getLogger(__name__)
 

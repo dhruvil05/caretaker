@@ -65,7 +65,6 @@ from .retrieval import (
 from .scheduler import (
     CompressionJob,
     CompressionQueue,
-    MaintenanceRunner,
     NightlyMaintenance,
     CaretakerScheduler,
 )
@@ -116,7 +115,7 @@ from .mcp_server import (
     build_whisper,
 )
 
-__version__ = "0.5.0"
+__version__ = "0.6.0"
 
 __all__ = [
     # capture
@@ -135,7 +134,7 @@ __all__ = [
     "format_for_context", "retrieve_context", "SemanticSearcher",
     "detect_topic",
     # scheduler
-    "CompressionJob", "CompressionQueue", "MaintenanceRunner",
+    "CompressionJob", "CompressionQueue",
     "NightlyMaintenance", "CaretakerScheduler",
     # storage
     "CloudSync", "Encryptor", "encrypt_memory_dict", "decrypt_memory_dict",

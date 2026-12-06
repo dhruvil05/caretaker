@@ -399,7 +399,7 @@ class TestP3T10_CLIImport:
             assert row["type"] == mem["type"]
 
     def test_import_skips_existing(self, tmp_path):
-        mem = _seed()
+        _seed()
         out = tmp_path / "skip_test.json"
         CliRunner().invoke(cli, ["export", "--file", str(out)])
 

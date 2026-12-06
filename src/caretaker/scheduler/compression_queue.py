@@ -203,7 +203,7 @@ class CompressionQueue:
             memory_type_real = (record or {}).get("type", job.memory_type)
             importance_score = float((record or {}).get("importance") or 0.5)
 
-            # Update ChromaDB index with SHORT embedding + correct metadata
+            # Re-index the memory with its new summary
             if self.vector_db is not None:
                 self.vector_db.upsert(
                     memory_id=job.memory_id,

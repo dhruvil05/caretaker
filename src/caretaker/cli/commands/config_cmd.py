@@ -13,8 +13,6 @@ Usage:
 
 from caretaker.paths import config_path, read_config_file, write_config_file
 import click
-import json
-from pathlib import Path
 from caretaker.cli.formatters import (
     print_success, print_error, print_info, print_warning,
     BOLD, GREY, RESET, CYAN, GREEN
@@ -112,11 +110,13 @@ def config_set(key, value):
     if key not in config:
         print_warning(f"Key '{key}' not in config — will be added.")
 
-    # Type casting: try to match existing type
+    # Type casting: match the existing type; for a new key, true/false-like
+    # words become a real boolean (a string "false" would read as "on").
     existing = config.get(key)
+    word = value.strip().lower()
     try:
-        if isinstance(existing, bool):
-            typed_value = value.lower() in ("true", "1", "yes")
+        if isinstance(existing, bool) or (existing is None and word in ("true", "false", "yes", "no", "on", "off")):
+            typed_value = word in ("true", "1", "yes", "on")
         elif isinstance(existing, int):
             typed_value = int(value)
         elif isinstance(existing, float):
@@ -135,7 +135,7 @@ def config_set(key, value):
         print_error(f"Could not save config: {e}")
         return
 
-    print_success(f"Config updated.")
+    print_success("Config updated.")
     print_info(f"  {key}:  {_format_value(key, old_val)}  →  {_format_value(key, typed_value)}")
     print_info("Restart the MCP server for changes to take effect.")
 

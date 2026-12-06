@@ -88,7 +88,7 @@ for _lib in _SILENT_LIBS:
 # ── 4. Patch tqdm to write to stderr ─────────────────────────────────────────
 try:
     from tqdm import tqdm as _tqdm
-    from tqdm.auto import tqdm as _tqdm_auto
+    from tqdm.auto import tqdm as _tqdm_auto  # noqa: F401  (patch only if tqdm.auto loads)
     _tqdm.__init__.__defaults__  # just check it exists
     # Monkey-patch default file to stderr
     import tqdm as _tqdm_mod

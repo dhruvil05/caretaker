@@ -14,7 +14,7 @@ Usage:
 from caretaker.paths import load_config
 import click
 from caretaker.cli.formatters import (
-    print_success, print_error, print_info, print_warning, GREY, RESET
+    print_success, print_error, print_info
 )
 
 
@@ -24,8 +24,6 @@ from caretaker.cli.formatters import (
 @click.option("--full", is_flag=True, default=False,                  help="Push ALL memories (not just recent 24h)")
 def sync_cmd(direction, full):
     """Manually trigger cloud sync to/from Supabase."""
-    from pathlib import Path
-    import json
 
     config = load_config()
 
@@ -61,7 +59,7 @@ def sync_cmd(direction, full):
         print_info(f"  Pushed  : {result.get('pushed', 0)}")
         print_info(f"  Failed  : {result.get('failed', 0)}")
         if not full:
-            print_info(f"  (Last 24h window — use --full to sync all)")
+            print_info("  (Last 24h window — use --full to sync all)")
 
     elif direction == "pull":
         print_info("Pulling memories from Supabase…")

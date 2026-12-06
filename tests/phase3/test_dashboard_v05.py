@@ -74,7 +74,7 @@ def test_preview_is_a_dry_run_and_redacts(client):
     assert r.status_code == 200, r.text
     d = r.json()
     assert "Docker" in d["text"] and KEY not in d["text"]
-    assert d["memories"][0]["id"] == m["id"] and "keyword match" in d["memories"][0]["reason"]
+    assert d["memories"][0]["id"] == m["id"] and d["memories"][0]["reason"] == "matches by keywords"
     assert db.get_memory_by_id(m["id"])["retrieval_count"] == 0          # not counted
     assert client.get("/api/preview", headers=H).status_code == 400
 

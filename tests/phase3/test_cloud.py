@@ -267,7 +267,7 @@ class TestP3T14_CloudRestore:
             assert row is not None, f"Memory {mem['id'][:8]} not restored from cloud"
 
     def test_pull_skips_already_present(self, config):
-        mem = _seed()
+        _seed()
 
         from caretaker.storage.cloud_sync import CloudSync
         cloud = CloudSync(config)

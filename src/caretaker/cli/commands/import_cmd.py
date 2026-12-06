@@ -9,7 +9,6 @@ Usage:
     caretaker import backup.json --skip-existing
 """
 
-from caretaker.paths import load_config
 import click
 import json
 from pathlib import Path
@@ -111,7 +110,7 @@ def import_cmd(input_file, skip_existing, force):
     if imported > 0:
         print_info("The search index catches up at the next maintenance run (nightly, or `caretaker maintenance`).")
 
-    print_success(f"Import complete.")
+    print_success("Import complete.")
     print_info(f"  Imported : {imported}")
     print_info(f"  Skipped  : {skipped}  (already existed)")
     print_info(f"  Failed   : {failed}")

@@ -8,6 +8,29 @@ from caretaker.mcp_server.injector import build_whisper
 logger = logging.getLogger(__name__)
 
 
+RECALL_LOG_SHOWN = 8   # the injector shows at most this many relevant memories
+
+
+def _recall_log_entry(message: str, agent_id: str, project: str, context: dict, text: str):
+    """What this AI received, for the dashboard (None when the log is off).
+    The question is stored only after the privacy check, and cut to 500 chars."""
+    from caretaker.paths import load_config, setting_on
+    if not setting_on(load_config(), "recall_log"):
+        return None
+    from caretaker.mcp_server.injector import _safe_agent
+    from caretaker.privacy import protect
+    from caretaker.retrieval.retrieval_engine import match_reason
+    default_form = "FULL" if context.get("use_full") else "SHORT"
+    return {
+        "agent": _safe_agent(agent_id),              # the app's own name, e.g. "windsurf"
+        "project": project or "",
+        "question": protect(message).text[:500],
+        "tokens": max(1, len(text) // 4),
+        "memories": [{"id": m["id"], "how": match_reason(m), "form": m.get("selected_form") or default_form}
+                     for m in context.get("relevant", [])[:RECALL_LOG_SHOWN] if m.get("id")],
+    }
+
+
 def get_context(
     message: str,
     agent_id: str = "claude",
@@ -27,6 +50,7 @@ def get_context(
             semantic_searcher=semantic_searcher,
             memory_selector=memory_selector,
             project=project,
+            record=False,             # saved below, together with the recall-log entry
         )
         whisper = build_whisper(context)
 
@@ -50,7 +74,10 @@ INSTRUCTION: Use these notes naturally to keep continuity with earlier conversat
         # still in stored memories (e.g. saved before 0.5) before it reaches
         # the agent. Flag-only categories pass through unchanged by design.
         from caretaker.privacy import protect
-        return protect(final).text
+        text = protect(final).text
+        from caretaker.storage.local_db import record_recalls
+        record_recalls(context["recalls"], log=_recall_log_entry(message, agent_id, project, context, text))
+        return text
     except Exception as e:
         # traceback.format_exc() (not print_exc) keeps this off stdout too —
         # we log the full trace at ERROR level via stderr-routed logging.

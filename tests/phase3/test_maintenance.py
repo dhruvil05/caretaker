@@ -72,7 +72,7 @@ def _old_date(days_ago: int) -> str:
 
 def _run(coro):
     """Run an async coroutine synchronously. Works without pytest-asyncio."""
-    return asyncio.get_event_loop().run_until_complete(coro)
+    return asyncio.run(coro)
 
 
 def _make_runner(config=None):
@@ -100,7 +100,7 @@ class TestP3T11_NightlyDecay:
                 (old_date, mem["id"])
             )
 
-        changed = _run(_make_runner()._task_batch_decay())
+        _run(_make_runner()._task_batch_decay())
 
         row = db_module.get_memory_by_id(mem["id"])
         assert row["temperature"] in ("WARM", "COLD"), (

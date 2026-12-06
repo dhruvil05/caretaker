@@ -5,10 +5,10 @@ Phase 3 — APScheduler setup for Caretaker nightly maintenance.
 Wires NightlyMaintenance into APScheduler so it runs automatically
 every night at the time configured in config.json (maintenance_time).
 
-This is a standalone scheduler module — separate from the asyncio-based
-MaintenanceRunner in maintenance.py (Phase 2). Both can coexist:
-  - maintenance.py  : Phase 2 asyncio loop (still used by server.py)
-  - scheduler.py    : Phase 3 APScheduler (used by CLI + optional server wiring)
+This is the only maintenance scheduler: the MCP server starts it (unless
+`scheduler_enabled` is false) and `caretaker maintenance` runs the same
+pipeline on demand. (0.6 removed the older Phase 2 MaintenanceRunner, which
+ran a second, partly conflicting pipeline every night.)
 
 The scheduler can also be triggered manually:
     sched = CaretakerScheduler(config, local_db, vector_db)
@@ -20,7 +20,6 @@ APScheduler is optional — if not installed, scheduler degrades gracefully.
 Install with: uv add apscheduler
 """
 
-import asyncio
 import logging
 from datetime import datetime, timezone
 from typing import Optional
@@ -219,17 +218,14 @@ async def run_maintenance_now(config: dict) -> dict:
     """
     from caretaker.storage import local_db as _local_db
 
-    # Try to get vector_db if available
+    # The semantic index, if its model is on disk (maintenance never downloads it).
     vector_db = None
     try:
         from caretaker.storage.vector_db import VectorDB
-        from caretaker.paths import chromadb_dir
-
-        chromadb_path = str(chromadb_dir(config))
-        vector_db = VectorDB(persist_directory=chromadb_path)
+        vector_db = VectorDB(config=config)
         vector_db.initialize()
     except Exception as e:
-        logger.warning(f"[Scheduler] VectorDB not available for maintenance: {e}")
+        logger.warning(f"[Scheduler] Semantic index not available for maintenance: {e}")
 
     from caretaker.scheduler.nightly_maintenance import NightlyMaintenance
     runner = NightlyMaintenance(

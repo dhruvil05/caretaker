@@ -39,7 +39,10 @@
   "_comment_conflict": "──── Phase 2 — Conflict resolution ────",
   "conflict_similarity_threshold": 0.75,
 
-  "_comment_retrieval": "──── Phase 2 — Retrieval settings ────",
+  "_comment_retrieval": "──── Retrieval settings ────\nsemantic_search: find memories by meaning as well as by words (on-device model, ~90 MB, downloaded once). false = keywords only.\nrecall_log: keep a history of what each AI received (dashboard → Activity). recall_log_days: how long to keep it.",
+  "semantic_search": true,
+  "recall_log": true,
+  "recall_log_days": 30,
   "include_cold_in_search": false,
 
   "_comment_compression_queue": "──── Phase 2 — Background compression queue ────",

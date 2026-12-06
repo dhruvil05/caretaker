@@ -1,6 +1,6 @@
 [project]
 name = "caretaker-mcp"
-version = "0.5.0"
+version = "0.6.0"
 description = "Persistent, local-first memory for AI agents over MCP — one memory shared by Claude, ChatGPT, Cursor and any MCP client"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -26,11 +26,16 @@ dependencies = [
     "apscheduler>=3.10.0",
     "starlette>=1.10.0",   # local dashboard (`caretaker dashboard`)
     "uvicorn>=0.46.0",
+    # Search by meaning, on-device (all-MiniLM-L6-v2 via ONNX Runtime; no PyTorch).
+    "onnxruntime>=1.20.0",
+    "tokenizers>=0.20.0",
+    "numpy>=1.26.0",
 ]
 
 [project.optional-dependencies]
-# Vector search (better recall). Large: pulls in PyTorch.
-semantic = ["chromadb>=1.5.9", "sentence-transformers>=6.2.0"]
+# Kept so `pip install 'caretaker-mcp[semantic]'` still works: semantic search
+# is part of the core install since 0.6.
+semantic = []
 # Better on-device summaries (also run: python -m spacy download en_core_web_sm)
 nlp = ["spacy>=3.7.0"]
 # Summaries by Claude Haiku (sends memory text to Anthropic's API)
@@ -78,10 +83,15 @@ asyncio_mode = "auto"
 cache_dir    = "public/cache/pytest"
 addopts = "-s -v"
 
-# ── Ruff (optional linting) ────────────────────────────────────────────────────
+# ── Ruff (checked in CI: `uvx ruff check`) ─────────────────────────────────────
 [tool.ruff]
 line-length    = 100
 target-version = "py312"
+
+[tool.ruff.lint]
+# Real bugs and dead code only (undefined names, unused imports/variables,
+# syntax errors, mutable defaults) — not style, so it never blocks on taste.
+select = ["F", "E9", "B006", "B008"]
 
 # Development: `uv sync` installs the project with every extra plus test tools.
 [dependency-groups]
@@ -93,6 +103,6 @@ dev = [
 ]
 
 [tool.uv]
-# Security floors for transitive deps: aiohttp comes via chromadb → kubernetes,
-# opentelemetry-api via chromadb and mcp. Without these, uv keeps older locked versions.
-constraint-dependencies = ["aiohttp>=3.14.4", "opentelemetry-api>=1.45.1"]
+# Security floor for a transitive dep (opentelemetry-api comes via mcp). Without
+# it, uv keeps an older locked version.
+constraint-dependencies = ["opentelemetry-api>=1.45.1"]

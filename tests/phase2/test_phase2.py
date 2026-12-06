@@ -8,10 +8,7 @@ Run: pytest tests/phase2/test_phase2.py -v
 import pytest
 import time
 import uuid
-import sqlite3
-import tempfile
 from pathlib import Path
-from unittest.mock import patch, MagicMock
 
 
 # ── Token helper ───────────────────────────────────────────────────────────────
