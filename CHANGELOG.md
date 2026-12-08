@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased (0.7)
+## 0.7.0 — 2026-12-08
 
 ### Connect AI apps in one click
 - The dashboard's **Setup** page lists the AI apps on this computer (Claude Desktop, including the Microsoft
