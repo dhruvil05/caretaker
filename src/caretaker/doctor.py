@@ -1,113 +1,20 @@
 """
 caretaker/doctor.py
-Setup checks shared by `caretaker doctor` and the dashboard's Setup page, plus
-ready-to-paste MCP config for common AI apps.
+Setup checks shared by `caretaker doctor` and the dashboard's Setup page.
+Finding and connecting AI apps lives in caretaker/connect.py.
 
 Every check returns {id, title, status, detail, fix}; status is ok | warn | error.
-AI-app detection only reads whether a "caretaker" server entry exists — it
-never returns other servers' settings, env values or keys.
 """
 
 import json
 import os
-import shutil
-import sys
 from datetime import datetime, timezone
-from pathlib import Path
 
 from caretaker import paths
 
 
 def _check(id_, title, status, detail, fix=""):
     return {"id": id_, "title": title, "status": status, "detail": detail, "fix": fix}
-
-
-# ── How to launch the server on this machine ───────────────────────────────────
-
-def server_command() -> dict:
-    """{"command": ..., "args": [...]} that starts this Caretaker install."""
-    if paths.IS_SOURCE_CHECKOUT:
-        uv = shutil.which("uv") or "uv"
-        return {"command": uv, "args": ["run", "--project", str(paths.PROJECT_ROOT), "caretaker-mcp"]}
-    exe = shutil.which("caretaker-mcp")
-    if exe:
-        return {"command": exe, "args": []}
-    return {"command": "uvx", "args": ["caretaker-mcp"]}
-
-
-def _server_entry() -> dict:
-    entry = server_command()
-    env_dir = os.environ.get(paths.DATA_DIR_ENV)
-    if env_dir:
-        entry["env"] = {paths.DATA_DIR_ENV: env_dir}
-    return entry
-
-
-def client_snippets() -> list:
-    """Config to paste into each AI app (same server entry, app-specific wrapper)."""
-    entry = _server_entry()
-    std = {"mcpServers": {"caretaker": {k: v for k, v in entry.items() if v != []}}}
-    vscode = {"servers": {"caretaker": {"type": "stdio", **{k: v for k, v in entry.items() if v != []}}}}
-    cli_args = " ".join(f'"{a}"' if " " in a else a for a in [entry["command"], *entry["args"]])
-    return [
-        {"app": "Claude Desktop", "where": "Settings → Developer → Edit Config", "json": std},
-        {"app": "Cursor", "where": "~/.cursor/mcp.json (or .cursor/mcp.json in a project)", "json": std},
-        {"app": "Windsurf", "where": "~/.codeium/windsurf/mcp_config.json", "json": std},
-        {"app": "VS Code", "where": "MCP: Open User Configuration (mcp.json)", "json": vscode},
-        {"app": "Claude Code", "where": "Run in a terminal", "command": f"claude mcp add caretaker -- {cli_args}"},
-    ]
-
-
-# ── AI app detection ───────────────────────────────────────────────────────────
-
-def _candidate_configs() -> list:
-    home = Path.home()
-    appdata = Path(os.environ.get("APPDATA", home / "AppData" / "Roaming"))
-    local = Path(os.environ.get("LOCALAPPDATA", home / "AppData" / "Local"))
-    out = []
-    if sys.platform == "win32":
-        out.append(("Claude Desktop", appdata / "Claude" / "claude_desktop_config.json", "mcpServers"))
-        for p in sorted(local.glob("Claude-Data/claude_*/claude_desktop_config.json")):
-            out.append(("Claude Desktop (Microsoft Store)", p, "mcpServers"))
-        for p in sorted(local.glob("Packages/Claude_*/LocalCache/Roaming/Claude/claude_desktop_config.json")):
-            out.append(("Claude Desktop (Microsoft Store)", p, "mcpServers"))
-        out.append(("VS Code", appdata / "Code" / "User" / "mcp.json", "servers"))
-    elif sys.platform == "darwin":
-        support = home / "Library" / "Application Support"
-        out.append(("Claude Desktop", support / "Claude" / "claude_desktop_config.json", "mcpServers"))
-        out.append(("VS Code", support / "Code" / "User" / "mcp.json", "servers"))
-    else:
-        out.append(("Claude Desktop", home / ".config" / "Claude" / "claude_desktop_config.json", "mcpServers"))
-        out.append(("VS Code", home / ".config" / "Code" / "User" / "mcp.json", "servers"))
-    out.append(("Cursor", home / ".cursor" / "mcp.json", "mcpServers"))
-    out.append(("Windsurf", home / ".codeium" / "windsurf" / "mcp_config.json", "mcpServers"))
-    out.append(("Claude Code", home / ".claude.json", "mcpServers"))
-    return out
-
-
-def _mentions_caretaker(server: dict) -> bool:
-    if not isinstance(server, dict):
-        return False
-    parts = [str(server.get("command", ""))] + [str(a) for a in server.get("args", []) if isinstance(a, str)]
-    return any("caretaker" in p.lower() for p in parts)
-
-
-def detect_clients() -> list:
-    found = []
-    for app, path, key in _candidate_configs():
-        if not path.is_file():
-            continue
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except Exception:
-            found.append({"app": app, "path": str(path), "configured": None, "note": "config file is not valid JSON"})
-            continue
-        servers = data.get(key) or {}
-        configured = isinstance(servers, dict) and any(
-            name.lower() == "caretaker" or _mentions_caretaker(s) for name, s in servers.items()
-        )
-        found.append({"app": app, "path": str(path), "configured": configured, "note": ""})
-    return found
 
 
 # ── Checks ─────────────────────────────────────────────────────────────────────
@@ -182,17 +89,22 @@ def run_checks() -> list:
                              "check your internet connection if this stays."))
 
     # Privacy: what leaves the device
+    from caretaker.compression.compressor import summary_settings
     from caretaker.privacy import data_flow
     flow = data_flow(config)
+    summary_ready = summary_settings(config)["ready"]
     if flow["compression_on_device"]:
         note = "Local summaries"
-        if flow["compression"] != "local":
+        if flow["compression_provider"] == "anthropic":
             note += f" ('{flow['compression']}' is set but there is no Anthropic API key)"
+        elif flow["compression_provider"] == "openai":
+            note = (f"Summaries by '{flow['compression']}' on this computer" if summary_ready
+                    else "Local summaries (the OpenAI-compatible provider needs a model and an https base URL)")
         checks.append(_check("compression", "Summaries stay on device", "ok", note))
     else:
         checks.append(_check("compression", "Summaries stay on device", "warn",
-                             f"'{flow['compression']}' sends memory text to Anthropic's API",
-                             "To keep everything local: `caretaker config set compression_model local`"))
+                             f"'{flow['compression']}' sends memory text to {flow['compression_sent_to']}",
+                             "To keep everything local: `caretaker config set compression_provider local`"))
     if flow["cloud_backup"]:
         checks.append(_check("cloud", "Cloud backup", "ok", "Encrypted backup to Supabase is configured",
                              "Make sure Row Level Security is on for the memories table."))
@@ -209,15 +121,20 @@ def run_checks() -> list:
         checks.append(_check("server", "MCP server", "ok", f"Last activity {when.strftime('%Y-%m-%d %H:%M UTC')}"))
     else:
         checks.append(_check("server", "MCP server", "warn", "No server activity yet.",
-                             "Add Caretaker to an AI app (see below), then restart that app."))
+                             "Connect an AI app (`caretaker connect` or the dashboard's Setup page), then restart it."))
 
     # AI apps
-    clients = detect_clients()
-    configured = [c["app"] for c in clients if c["configured"]]
-    if configured:
-        checks.append(_check("clients", "Connected AI apps", "ok", ", ".join(sorted(set(configured)))))
+    from caretaker.connect import detect
+    apps = [a for a in detect() if a["state"] != "not_installed"]
+    connected = [a["name"] for a in apps if a["connected"]]
+    if paths.in_container():
+        checks.append(_check("clients", "Connected AI apps", "ok",
+                             "Running in Docker: AI apps on your computer start this image themselves.",
+                             "`caretaker doctor --setup` shows the config to add to each app."))
+    elif connected:
+        checks.append(_check("clients", "Connected AI apps", "ok", ", ".join(connected)))
     else:
         checks.append(_check("clients", "Connected AI apps", "warn",
-                             "No AI app has Caretaker configured yet." if clients else "No supported AI app config found.",
-                             "Use the snippets from `caretaker doctor --setup` or the dashboard's Setup page."))
+                             "No AI app has Caretaker connected yet." if apps else "No supported AI app found.",
+                             "Run `caretaker connect`, or use the dashboard's Setup page."))
     return checks

@@ -37,14 +37,17 @@ __all__ = ["ACTIONS", "DEFAULT_POLICY", "ProtectResult", "data_flow", "load_poli
 
 def data_flow(config: dict) -> dict:
     """What leaves this device. Mirrors the code that actually sends data:
-    the compressor uses the API only with a non-local model AND a key, and cloud
-    sync runs only with a Supabase URL, key AND an encryption key."""
-    compression = str(config.get("compression_model") or "local")
-    uses_api = compression != "local" and bool(str(config.get("anthropic_api_key") or "").strip())
+    the compressor uses an API only when its provider is fully set (an API on
+    this computer, like Ollama, counts as on device), and cloud sync runs only
+    with a Supabase URL, key AND an encryption key."""
+    from caretaker.compression.compressor import summary_settings
+    summary = summary_settings(config)
     supabase = bool(config.get("supabase_url") and config.get("supabase_key"))
     return {
-        "compression": compression,
-        "compression_on_device": not uses_api,
+        "compression": summary["model"] or "local",
+        "compression_provider": summary["provider"],
+        "compression_on_device": summary["on_device"],
+        "compression_sent_to": None if summary["on_device"] else summary["sent_to"],
         "cloud_backup": supabase and bool(config.get("encrypt_key")),
         "cloud_missing_key": supabase and not config.get("encrypt_key"),
     }

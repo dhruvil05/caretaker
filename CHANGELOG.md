@@ -1,5 +1,91 @@
 # Changelog
 
+## Unreleased (0.7)
+
+### Connect AI apps in one click
+- The dashboard's **Setup** page lists the AI apps on this computer (Claude Desktop, including the Microsoft
+  Store build, Claude Code, Cursor, VS Code, Windsurf) with **Connect** / **Disconnect** buttons, so nobody has
+  to find and edit an MCP config file. Same from a terminal: `caretaker connect [app]`,
+  `caretaker disconnect <app>`.
+- Safe by design: only Caretaker's own `caretaker` entry is added or removed, other servers and settings are
+  kept as they are (and disconnecting leaves the file as it was); the previous file is saved as
+  `<file>.caretaker-backup` and the new one written atomically; a file that isn't plain JSON (comments, typos)
+  is never changed. Claude Code is changed through its own `claude mcp` command. Copy-paste config stays
+  available for every app.
+- The connected entry starts this same install's own `caretaker-mcp` directly (not `uv run`, which re-syncs a
+  project's venv on every start and failed on Windows while the dashboard was open) and points at the same
+  config and data folder as the dashboard.
+
+### AI apps save memories on their own
+- The save tool told models to call it "after responding", which a model can't do (once it has replied, the
+  turn is over), and only said "when they share something worth remembering". Claude Desktop never saved
+  anything without being asked. The tools now say plainly when to call them: recall before answering; save in
+  the same turn, before replying, without being asked, whenever the user says something lasting about
+  themselves, with examples and what to skip. Same in the server instructions and the `use_caretaker_memory`
+  prompt. Still neutral (no "mandatory"/"silently"), and memories are still notes, not instructions.
+  About 135 more tokens of tool descriptions per conversation (543 → 678).
+
+### Keys on the Settings page
+- A **Keys** card sets the Anthropic API key, Supabase URL and key, and the encryption passphrase, so
+  nobody has to edit config.json for them. Write-only: the page shows only "Set" (or which environment
+  variable sets it), never a key, and keys are checked before they are saved. A key can be removed; the
+  encryption passphrase can only be set while it is empty, since changing it would make existing backups
+  unreadable.
+- A config.json saved with a byte-order mark (Notepad can add one) is now read instead of being treated
+  as unreadable.
+
+### Summaries by any AI model
+- Summaries can now come from any OpenAI-compatible API (OpenAI, OpenRouter, Groq, Gemini's OpenAI
+  endpoint) or a model on your own computer (Ollama, LM Studio), as well as Anthropic. Settings: provider,
+  base URL, model, and a write-only API key on the Settings page (`compression_provider`,
+  `compression_base_url`, `compression_model`, `compression_api_key`). Older configs keep working.
+- On device stays the default. Anything incomplete, unreachable (30 s timeout) or not answering in JSON
+  falls back to the on-device summary. A model on this computer counts as on device; otherwise the sidebar,
+  Privacy page and `caretaker doctor` name the host memory text goes to. Plain `http://` only to this computer.
+- No new dependency (uses `httpx`). Replies wrapped in text, code fences or `<think>` blocks are parsed too.
+
+### A new Overview page
+- Four tiles at the top: active memories with 30-day trend, recalls in the last 30 days, the share of
+  memories that have helped an AI, and what needs your attention (each item opens the right page).
+- An Activity chart that switches between memories saved and recalls per day; temperature as one
+  stacked bar; memory types as a donut; a memory journey with progress bars; most-recalled memories
+  ranked, each opening in Memories.
+- Colour: a validated categorical palette (memory types, accents) and hot-to-cold temperature colours,
+  checked for colour-blind separation and contrast in light and dark; legends with counts and a table
+  view for every chart, so colour is never the only cue.
+- The overview request is faster (about 51 ms instead of 60 ms on 10,000 memories): counts that must read
+  rows share one pass.
+
+### Docker image
+- `ghcr.io/dhruvil05/caretaker` (linux/amd64 and linux/arm64): the MCP server by default, and every
+  `caretaker` command (`dashboard`, `doctor`, `config`, …). AI apps run it with
+  `docker run -i --rm -v caretaker-data:/data ghcr.io/dhruvil05/caretaker`; several apps share one volume.
+- The search model is built into the image (hash-checked at build time), so it works offline from the start.
+  Memories, config and logs live in the `/data` volume, never in the image; it runs as a non-root user and
+  installs exactly the locked dependencies (hash-checked).
+- The dashboard listens on all of the container's interfaces only inside the image and tells you to publish
+  it to 127.0.0.1; outside a container `--host` still refuses anything but this computer.
+- In a container, the Setup page, `caretaker doctor --setup` and `caretaker connect` explain that the
+  container can't change your AI apps and give the `docker run` config to add instead.
+- New settings for the image: `CARETAKER_MODELS_DIR` (a read-only model folder), `CARETAKER_DASHBOARD_HOST`,
+  `CARETAKER_IMAGE` / `CARETAKER_DOCKER_VOLUME` (what the Setup page tells AI apps to run).
+
+### Development
+- CI builds the image and runs it end to end (`scripts/docker_smoke.py`: offline recall by meaning over
+  `docker run -i --network none`, a shared volume, the dashboard on 127.0.0.1 with its token). Tagging a
+  release also pushes the image.
+- Documentation split into a short README and guides under `docs/` (installation, configuration, usage,
+  architecture, API, development, testing, deployment, troubleshooting).
+
+### Fixes
+- `python -m caretaker` works again (it failed with `TypeError: 'module' object is not callable`).
+- DECISION memories are additive, as their stored fact type always said: a new decision no longer marks an
+  earlier similar decision OUTDATED. The conflict checker and the classifier now use the same type lists,
+  and a test keeps them in step.
+- `config.example.json` lists only settings Caretaker reads. Keys such as `budget_levels`, `decay_rate`,
+  `include_cold_in_search` and `boost_*` never had an effect and are gone; existing config files that
+  still have them keep working.
+
 ## 0.6.0 — 2026-11-15
 
 ### Upgrading from 0.5

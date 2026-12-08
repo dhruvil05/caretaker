@@ -5,6 +5,9 @@ Local-only dashboard server (Starlette + Uvicorn, both already installed with fa
 Security model — memories are personal, so:
   - Listens on 127.0.0.1 only; requests whose Host header isn't 127.0.0.1 /
     localhost are rejected (blocks DNS-rebinding attacks from web pages).
+    Inside the Docker image it listens on all of the container's interfaces
+    so Docker can forward a port, which must be published to 127.0.0.1 only
+    (-p 127.0.0.1:8765:8765); anywhere else a non-loopback host is refused.
   - Every /api request needs the random per-run token in the X-Caretaker-Token
     header. Browsers can't add custom headers cross-site without a CORS
     preflight, which this server never approves, so other sites can neither
@@ -202,8 +205,11 @@ async def static_file(request: Request) -> Response:
 
 async def overview(request: Request) -> Response:
     config = paths.load_config()
-    today = datetime.now(timezone.utc).date()
+    now = datetime.now(timezone.utc)
+    today = now.date()
     start = today - timedelta(days=29)
+    prev_start = start - timedelta(days=30)
+    stale_before = (now - timedelta(days=api_v05.STALE_DAYS)).isoformat()
 
     project = _project_param(request)
     with local_db.get_connection() as conn:
@@ -211,12 +217,13 @@ async def overview(request: Request) -> Response:
             q, a = _scoped(sql, args, project)
             return conn.execute(q, a)
 
-        def scalar(sql, args=()):
-            return run(sql, args).fetchone()[0] or 0
-
         def grouped(sql):
             return [{"key": r[0] if r[0] is not None else "(none)", "count": r[1]}
                     for r in run(sql).fetchall()]
+
+        # Counts an index answers stay separate (near free); the ones that must read rows share one pass.
+        def scalar(sql, args=()):
+            return run(sql, args).fetchone()[0] or 0
 
         total = scalar("SELECT COUNT(*) FROM memories")
         by_status = grouped("SELECT status, COUNT(*) FROM memories GROUP BY status ORDER BY 2 DESC")
@@ -231,17 +238,26 @@ async def overview(request: Request) -> Response:
             "SELECT substr(created_at, 1, 10) AS d, COUNT(*) FROM memories "
             "WHERE substr(created_at, 1, 10) >= ? GROUP BY d", (start.isoformat(),)
         ).fetchall())
-        recalls_total = scalar("SELECT SUM(retrieval_count) FROM memories")
+        recalls_total, uncompressed, recalled, hot, cooling, stale = (v or 0 for v in run(
+            "SELECT SUM(retrieval_count), "
+            "SUM(status='ACTIVE' AND (short IS NULL OR short = '')), "
+            "SUM(status='ACTIVE' AND retrieval_count > 0), "
+            "SUM(status='ACTIVE' AND temperature IN ('PRIORITY_HOT','HOT')), "
+            "SUM(status='ACTIVE' AND temperature IN ('WARM','COLD')), "
+            "SUM(status='ACTIVE' AND COALESCE(last_used, created_at) < ?) FROM memories", (stale_before,)).fetchone())
         active = scalar("SELECT COUNT(*) FROM memories WHERE status='ACTIVE'")
-        uncompressed = scalar(
-            "SELECT COUNT(*) FROM memories WHERE status='ACTIVE' AND (short IS NULL OR short = '')"
-        )
         compressed = active - uncompressed
-        recalled = scalar("SELECT COUNT(*) FROM memories WHERE status='ACTIVE' AND retrieval_count > 0")
-        hot = scalar("SELECT COUNT(*) FROM memories WHERE status='ACTIVE' AND temperature IN ('PRIORITY_HOT','HOT')")
-        cooling = scalar("SELECT COUNT(*) FROM memories WHERE status='ACTIVE' AND temperature IN ('WARM','COLD')")
         outdated = scalar("SELECT COUNT(*) FROM memories WHERE status='OUTDATED'")
         archived = scalar("SELECT COUNT(*) FROM memories WHERE status='ARCHIVED'")
+        privacy_review = scalar("SELECT COUNT(*) FROM memories WHERE sensitivity = 'flagged' "
+                                "AND privacy_reviewed = 0 AND status != 'ARCHIVED'")
+        saved_prev_30d = scalar("SELECT COUNT(*) FROM memories WHERE created_at >= ? AND created_at < ?",
+                                (prev_start.isoformat(), start.isoformat()))
+        # Recalls per day from the recall history (kept recall_log_days; empty when it's off).
+        recall_sql, recall_args = "SELECT substr(at, 1, 10) AS d, COUNT(*) FROM recall_log WHERE at >= ?", [start.isoformat()]
+        if project is not None:
+            recall_sql, recall_args = recall_sql + " AND project = ?", [*recall_args, project]
+        recalled_on = dict(conn.execute(recall_sql + " GROUP BY d", recall_args).fetchall())
         top = [dict(r) for r in run(
             "SELECT id, type, short, full, retrieval_count, last_used FROM memories "
             "WHERE status='ACTIVE' AND retrieval_count > 0 ORDER BY retrieval_count DESC LIMIT 5"
@@ -250,8 +266,8 @@ async def overview(request: Request) -> Response:
     temp_order = ["PRIORITY_HOT", "HOT", "WARM", "COLD"]
     by_temperature.sort(key=lambda r: temp_order.index(r["key"]) if r["key"] in temp_order else 99)
 
-    growth = [{"date": (start + timedelta(days=i)).isoformat(),
-               "count": created.get((start + timedelta(days=i)).isoformat(), 0)} for i in range(30)]
+    days = [(start + timedelta(days=i)).isoformat() for i in range(30)]
+    growth = [{"date": d, "count": created.get(d, 0), "recalls": recalled_on.get(d, 0)} for d in days]
 
     data_dir = paths.data_dir(config)
     runs = _parse_maintenance_log(paths.logs_dir(config) / "maintenance.log", limit=1)
@@ -260,7 +276,11 @@ async def overview(request: Request) -> Response:
         "totals": {
             "total": total, "active": active, "archived": archived, "outdated": outdated,
             "recalls": recalls_total, "awaiting_compression": uncompressed,
+            "recalled": recalled, "stale": stale, "privacy_review": privacy_review,
+            "saved_30d": sum(created.get(d, 0) for d in days), "saved_prev_30d": saved_prev_30d,
+            "recalls_30d": sum(recalled_on.values()),
         },
+        "stale_days": api_v05.STALE_DAYS,
         "by_status": by_status,
         "by_type": by_type,
         "by_temperature": by_temperature,
@@ -517,30 +537,43 @@ def create_app(token: str, allowed_hosts=("127.0.0.1", "localhost")) -> Starlett
     )
 
 
-def _free_port(preferred: int) -> int:
+LOOPBACK = {"127.0.0.1", "localhost", "::1"}
+
+
+def _free_port(preferred: int, host: str = "127.0.0.1") -> int:
     for port in (preferred, 0):
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        with socket.socket(socket.AF_INET6 if ":" in host else socket.AF_INET, socket.SOCK_STREAM) as s:
             try:
-                s.bind(("127.0.0.1", port))
+                s.bind((host, port))
                 return s.getsockname()[1]
             except OSError:
                 continue
     raise RuntimeError("No free port available")
 
 
-def run_dashboard(port: int = DEFAULT_PORT, open_browser: bool = True) -> None:
+def run_dashboard(port: int = DEFAULT_PORT, open_browser: bool = True, host: str = "127.0.0.1") -> None:
     """Start the dashboard on 127.0.0.1 and (optionally) open it in the browser."""
     import uvicorn
 
+    container = paths.in_container()
+    if host not in LOOPBACK and not container:
+        raise SystemExit("The dashboard only listens on this computer (127.0.0.1). "
+                         "Other hosts are allowed only inside the Caretaker Docker image.")
     local_db.run_migrations()
     token = secrets.token_urlsafe(32)
-    port = _free_port(port)
+    # In a container the port must stay the one Docker forwards; elsewhere pick a free one if busy.
+    port = port if container else _free_port(port, host)
     url = f"http://127.0.0.1:{port}/#token={token}"
 
     print(f"\n  Caretaker dashboard: {url}", flush=True)
     print(f"  Data folder: {paths.data_dir()}", flush=True)
-    print("  Only this computer can open it. Press Ctrl+C to stop.\n", flush=True)
-    if open_browser:
+    if container:
+        print(f"  Running in a container: publish the port to this computer only (-p 127.0.0.1:{port}:{port}).",
+              flush=True)
+    else:
+        print("  Only this computer can open it. Press Ctrl+C to stop.", flush=True)
+    print(flush=True)
+    if open_browser and not container:
         threading.Timer(1.0, lambda: webbrowser.open(url)).start()
 
-    uvicorn.run(create_app(token), host="127.0.0.1", port=port, log_level="warning")
+    uvicorn.run(create_app(token), host=host, port=port, log_level="warning")

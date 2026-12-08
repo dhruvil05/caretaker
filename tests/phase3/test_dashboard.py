@@ -93,12 +93,20 @@ class TestOverview:
         seed(type="DECISION", status="OUTDATED")
         d = client.get("/api/overview", headers=auth()).json()
 
-        assert d["totals"] == {"total": 4, "active": 2, "archived": 1, "outdated": 1,
-                               "recalls": 3, "awaiting_compression": 1}
+        old = (datetime.now(timezone.utc) - timedelta(days=45)).isoformat()
+        seed(type="LEARNING", created_at=old, updated_at=old, status="ARCHIVED")
+        with db_module.get_connection() as conn:
+            conn.execute("INSERT INTO recall_log (at, agent) VALUES (?, 'claude')", (datetime.now(timezone.utc).isoformat(),))
+        d = client.get("/api/overview", headers=auth()).json()
+
+        assert d["totals"] == {"total": 5, "active": 2, "archived": 2, "outdated": 1,
+                               "recalls": 3, "awaiting_compression": 1, "recalled": 1, "stale": 0,
+                               "privacy_review": 0, "saved_30d": 4, "saved_prev_30d": 1, "recalls_30d": 1}
+        assert d["growth"][-1]["recalls"] == 1
         assert {r["key"]: r["count"] for r in d["by_type"]} == {"PROJECT": 1, "PREFERENCE": 1}
         assert [r["key"] for r in d["by_temperature"]] == ["HOT", "WARM"]
         stages = {w["stage"]: w["count"] for w in d["workflow"]}
-        assert stages["Captured"] == 4 and stages["Compressed"] == 1 and stages["Recalled"] == 1
+        assert stages["Captured"] == 5 and stages["Compressed"] == 1 and stages["Recalled"] == 1
         assert len(d["growth"]) == 30 and d["growth"][-1]["count"] == 4
         assert d["top_recalled"][0]["retrieval_count"] == 3
 
