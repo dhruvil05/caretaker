@@ -94,15 +94,20 @@ from caretaker.cli.commands.privacy_cmd import privacy_cmd
 cli.add_command(privacy_cmd, name="privacy")
 from caretaker.cli.commands.doctor_cmd import doctor_cmd
 cli.add_command(doctor_cmd, name="doctor")
+from caretaker.cli.commands.connect_cmd import connect_cmd, disconnect_cmd
+cli.add_command(connect_cmd, name="connect")
+cli.add_command(disconnect_cmd, name="disconnect")
 
 
 @cli.command("dashboard")
 @click.option("--port", default=8765, show_default=True, help="Port on 127.0.0.1 (a free one is picked if busy)")
 @click.option("--no-browser", is_flag=True, default=False, help="Don't open the browser automatically")
-def dashboard_cmd(port, no_browser):
+@click.option("--host", default="127.0.0.1", envvar="CARETAKER_DASHBOARD_HOST", show_default=True,
+              help="Address to listen on; anything but 127.0.0.1 only inside the Docker image")
+def dashboard_cmd(port, no_browser, host):
     """Open the local memory dashboard in your browser (this computer only)."""
     from caretaker.dashboard import run_dashboard
-    run_dashboard(port=port, open_browser=not no_browser)
+    run_dashboard(port=port, open_browser=not no_browser, host=host)
 
 
 @cli.command("serve")

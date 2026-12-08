@@ -4,14 +4,17 @@ Detects conflicts between new and existing memories.
 Resolves them based on REPLACEABLE vs ADDITIVE type classification.
 
 REPLACEABLE types (only one "truth" at a time):
-  PROJECT, PREFERENCE, PERSONAL, DECISION, CORRECTION
+  PROJECT, PREFERENCE, PERSONAL, CORRECTION
   → Old memory marked OUTDATED. New memory becomes ACTIVE.
   → History preserved (old row stays in DB, status=OUTDATED)
 
 ADDITIVE types (multiple truths can coexist):
-  PROBLEM, LEARNING, EMOTION
+  PROBLEM, DECISION, LEARNING, EMOTION
   → Both old and new stay ACTIVE.
   → No conflict. Just accumulate.
+
+These sets must match REPLACEABLE_TYPES / ADDITIVE_TYPES in
+capture/type_classifier.py, which sets the fact_type stored with each memory.
 """
 
 import logging
@@ -20,10 +23,10 @@ from typing import List, Dict, Tuple
 logger = logging.getLogger(__name__)
 
 # Types where only ONE active memory should exist per user
-REPLACEABLE_TYPES = {"PROJECT", "PREFERENCE", "PERSONAL", "DECISION", "CORRECTION"}
+REPLACEABLE_TYPES = {"PROJECT", "PREFERENCE", "PERSONAL", "CORRECTION"}
 
 # Types where multiple memories coexist (no replacement)
-ADDITIVE_TYPES = {"PROBLEM", "LEARNING", "EMOTION"}
+ADDITIVE_TYPES = {"PROBLEM", "DECISION", "LEARNING", "EMOTION"}
 
 
 def is_replaceable(memory_type: str) -> bool:

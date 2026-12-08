@@ -149,10 +149,10 @@ def test_setup_lists_checks_and_snippets(client):
     d = client.get("/api/setup", headers=H).json()
     ids = {c["id"] for c in d["checks"]}
     assert {"data_dir", "database", "semantic", "compression", "clients"} <= ids
-    apps = {s["app"] for s in d["snippets"]}
+    apps = {a["name"] for a in d["apps"]}
     assert {"Claude Desktop", "Cursor", "VS Code", "Claude Code"} <= apps
-    claude = next(s for s in d["snippets"] if s["app"] == "Claude Desktop")
-    assert '"caretaker"' in claude["json"]
+    claude = next(a for a in d["apps"] if a["id"] == "claude-desktop")
+    assert '"caretaker"' in claude["snippet"]
 
 
 def test_review_follows_project_filter(client):

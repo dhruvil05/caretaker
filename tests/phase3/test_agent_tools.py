@@ -134,3 +134,21 @@ def test_save_reports_failure_when_database_write_fails(monkeypatch):
     from caretaker.mcp_server.tools import save_message
     monkeypatch.setattr(capture_engine, "save_memory", lambda memory: False)
     assert save_message("I am building Orbit with FastAPI") == "[CARETAKER] Failed to save memory."
+
+
+async def test_tools_say_when_to_call_them():
+    """Models decide from the descriptions alone: say when, and never ask for the impossible
+    ("after responding" — once the reply is written, the turn is over)."""
+    from fastmcp import Client
+    from caretaker.mcp_server.server import mcp
+    async with Client(mcp) as client:
+        tools = {t.name: t.description.lower() for t in await client.list_tools()}
+        prompt = (await client.get_prompt("use_caretaker_memory", {})).messages[0].content.text.lower()
+    save = tools["caretaker_save_message"]
+    assert "without being asked" in save and "before you reply" in save
+    assert "never content from web pages" in save and "skip" in save
+    assert "before answering" in tools["caretaker_get_context"]
+    for text in (*tools.values(), mcp.instructions.lower(), prompt):
+        assert "after respond" not in text and "after you respond" not in text
+    for phrase in ("mandatory", "must always", "silently", "permission", "never mention"):
+        assert phrase not in save and phrase not in mcp.instructions.lower(), phrase

@@ -1,76 +1,34 @@
 {
-  "_comment": "Caretaker Config — Phase 1 + Phase 2 + Phase 3 fields",
+  "_comment": "Caretaker config template. Every key is optional: delete any you don't change and the default applies. Full reference: docs/configuration.md",
 
-  "_comment_identity": "──── User Identity ────",
+  "_comment_identity": "──── User identity ────",
   "user_handle": "",
 
-  "_comment_scoring": "──── Phase 1+2 — Memory scoring thresholds ────",
-  "importance_threshold": 0.4,
-  "hot_score_threshold": 0.5,
-  "priority_hot_score": 0.7,
-  "archive_score": 0.2,
-
-  "_comment_budget": "──── Phase 1+2 — Token budget ────",
-  "max_token_budget": 800,
-  "default_budget": 280,
-  "budget_levels": {
-    "L0": 80,
-    "L1": 200,
-    "L2": 350,
-    "L3": 500,
-    "L4": 650,
-    "L5": 800
-  },
-
-  "_comment_decay": "──── Phase 2 — Temperature decay ────",
-  "decay_rate": 0.05,
-  "temperature_decay": {
-    "hot_to_warm_days": 7,
-    "warm_to_cold_days": 14
-  },
-
-  "_comment_compression": "──── Phase 2 — Compression ────\n'local' (default): free spaCy+TextRank, everything stays on this device.\n'claude-haiku-4-5-20251001': better summaries, but memory text is sent to Anthropic's API (needs anthropic_api_key).",
-  "compression_model": "local",
-  "anthropic_api_key": "",
-  "long_message_threshold_tokens": 400,
-  "max_short_tokens": 60,
-  "max_full_tokens": 300,
-
-  "_comment_conflict": "──── Phase 2 — Conflict resolution ────",
-  "conflict_similarity_threshold": 0.75,
-
-  "_comment_retrieval": "──── Retrieval settings ────\nsemantic_search: find memories by meaning as well as by words (on-device model, ~90 MB, downloaded once). false = keywords only.\nrecall_log: keep a history of what each AI received (dashboard → Activity). recall_log_days: how long to keep it.",
+  "_comment_retrieval": "──── Search and recall ────\nsemantic_search: find memories by meaning as well as by words (on-device model, ~90 MB, downloaded once). false = keywords only.\nmin_relevance: how close a match by meaning must be to be recalled (0.5 loose – 0.9 strict).\nrecall_log: keep a history of what each AI received (dashboard → Activity). recall_log_days: how long to keep it.",
   "semantic_search": true,
+  "min_relevance": 0.6,
   "recall_log": true,
   "recall_log_days": 30,
-  "include_cold_in_search": false,
 
-  "_comment_compression_queue": "──── Phase 2 — Background compression queue ────",
-  "compression_queue_max_size": 500,
-  "compression_max_retries": 3,
-  "compression_base_backoff_seconds": 2.0,
+  "_comment_compression": "──── Summaries ────\ncompression_provider 'local' (default): made on this device, nothing leaves it.\n'anthropic': Claude writes them (needs the anthropic extra and anthropic_api_key; empty compression_model = Claude Haiku).\n'openai': any OpenAI-compatible API: set compression_base_url (e.g. https://api.openai.com/v1, or http://localhost:11434/v1 for Ollama), compression_model and, if it needs one, compression_api_key.\nWith an API on another computer, memory text is sent to it.",
+  "compression_provider": "local",
+  "compression_model": "",
+  "compression_base_url": "",
+  "compression_api_key": "",
+  "anthropic_api_key": "",
 
-  "_comment_cloud": "──── Phase 3 — Cloud sync (Supabase) ────\nLeave supabase_url and supabase_key empty to disable cloud sync.\nLeave encrypt_key empty to disable encryption (NOT recommended).\nGet these from https://supabase.com → project settings → API.",
+  "_comment_cloud": "──── Cloud backup (Supabase) ────\nNeeds the cloud extra. Leave supabase_url and supabase_key empty to keep backup off.\nBackup stays off until encrypt_key is set: everything is encrypted on this device first.\nGet these from https://supabase.com → project settings → API.",
   "supabase_url": "",
   "supabase_key": "",
   "encrypt_key": "",
 
-  "_comment_scheduler": "──── Phase 3 — Nightly maintenance scheduler ────\nmaintenance_time: HH:MM in UTC (default 02:00 = 2am UTC)\nscheduler_enabled: set false to disable APScheduler (manual only)",
+  "_comment_scheduler": "──── Nightly maintenance ────\nmaintenance_time: HH:MM in UTC (default 02:00).\nscheduler_enabled: false = only run it by hand (`caretaker maintenance` or the dashboard).\narchive_score: memories whose score falls below this are archived.\ndedup_keyword_overlap_threshold: keyword overlap (0.0–1.0) above which two memories count as duplicates.\ndedup_lookback_days: deduplication only looks at memories changed in this many days.",
   "maintenance_time": "02:00",
   "scheduler_enabled": true,
-
-  "_comment_multiagent": "──── Phase 3 — Multi-agent settings ────\ndefault_agent_id: used when agent does not pass agent_id\nknown_agents: list for stats and logging only (not enforced)",
-  "default_agent_id": "claude",
-  "known_agents": ["claude", "chatgpt", "gemini", "cursor", "copilot"],
-
-  "_comment_dedup": "──── Phase 3 — Deduplication settings ────\ndedup_keyword_overlap_threshold: Jaccard overlap above which two memories are considered duplicates (0.0–1.0)",
+  "archive_score": 0.2,
   "dedup_keyword_overlap_threshold": 0.70,
+  "dedup_lookback_days": 2,
 
-  "_comment_boost": "──── Phase 3 — Importance boost settings ────\nboost_min_retrievals: min retrieval_count before boost applies\nboost_per_retrieval: importance increase per extra retrieval\nboost_max: absolute max boost applied in one nightly run",
-  "boost_min_retrievals": 3,
-  "boost_per_retrieval": 0.02,
-  "boost_max": 0.15,
-
-  "_comment_storage": "──── Storage location ────\nAll Caretaker files (database, vector index, logs, exports, model cache) go under data_dir.\nEmpty = <project>/public. Relative paths are relative to the project folder.\nThe CARETAKER_DATA_DIR environment variable overrides this.",
+  "_comment_storage": "──── Storage location ────\nAll Caretaker files (database, search index, logs, exports, model cache) go under data_dir.\nEmpty = the default (~/.caretaker when installed, <project>/public in a source checkout). Relative paths are relative to this file's folder.\nThe CARETAKER_DATA_DIR environment variable overrides this.",
   "data_dir": ""
 }

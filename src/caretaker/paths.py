@@ -30,10 +30,15 @@ Settings from the environment
 -----------------------------
 MCP clients pass settings through the `env` block of their server config, so
 every setting can also come from an environment variable (overrides the file):
-    CARETAKER_USER_HANDLE, CARETAKER_COMPRESSION_MODEL, CARETAKER_ANTHROPIC_API_KEY,
+    CARETAKER_USER_HANDLE, CARETAKER_COMPRESSION_PROVIDER, CARETAKER_COMPRESSION_MODEL,
+    CARETAKER_COMPRESSION_BASE_URL, CARETAKER_COMPRESSION_API_KEY, CARETAKER_ANTHROPIC_API_KEY,
     CARETAKER_SUPABASE_URL, CARETAKER_SUPABASE_KEY, CARETAKER_ENCRYPT_KEY,
     CARETAKER_MAINTENANCE_TIME, CARETAKER_SCHEDULER_ENABLED
 ANTHROPIC_API_KEY is used as a fallback for anthropic_api_key.
+
+In the Docker image (0.7) these are preset: CARETAKER_DATA_DIR=/data,
+CARETAKER_CONFIG=/data/config.json, CARETAKER_MODELS_DIR (the search model,
+built into the image) and CARETAKER_IN_CONTAINER=1.
 """
 
 import json
@@ -54,11 +59,16 @@ USER_HOME_DIR = Path.home() / ".caretaker"
 
 CONFIG_ENV   = "CARETAKER_CONFIG"
 DATA_DIR_ENV = "CARETAKER_DATA_DIR"
+MODELS_DIR_ENV = "CARETAKER_MODELS_DIR"
+CONTAINER_ENV = "CARETAKER_IN_CONTAINER"
 
 # env var → config key. Values from the environment override config.json.
 ENV_SETTINGS = {
     "CARETAKER_USER_HANDLE": "user_handle",
     "CARETAKER_COMPRESSION_MODEL": "compression_model",
+    "CARETAKER_COMPRESSION_PROVIDER": "compression_provider",
+    "CARETAKER_COMPRESSION_BASE_URL": "compression_base_url",
+    "CARETAKER_COMPRESSION_API_KEY": "compression_api_key",
     "CARETAKER_ANTHROPIC_API_KEY": "anthropic_api_key",
     "CARETAKER_SUPABASE_URL": "supabase_url",
     "CARETAKER_SUPABASE_KEY": "supabase_key",
@@ -112,7 +122,7 @@ def read_config_file(strict: bool = False) -> dict:
     {} — writers use it so they can't replace the user's settings with {}."""
     path = config_path()
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8-sig"))   # Notepad may add a BOM
     except FileNotFoundError:
         return {}
     except Exception as e:
@@ -195,6 +205,11 @@ def logs_dir(config: Optional[dict] = None) -> Path:
 
 def exports_dir(config: Optional[dict] = None) -> Path:
     return _ensure(data_dir(config) / "exports")
+
+
+def in_container() -> bool:
+    """True inside the Caretaker Docker image (set by its Dockerfile)."""
+    return os.environ.get(CONTAINER_ENV, "").strip() == "1"
 
 
 def cache_dir(config: Optional[dict] = None) -> Path:

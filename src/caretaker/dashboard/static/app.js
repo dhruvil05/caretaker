@@ -161,7 +161,7 @@ function niceMax(v) {
   return 10 * pow;
 }
 
-function columnChart(title, points) {
+function columnChart(title, points, unit = ["new memory", "new memories"], cls = "col") {
   // Drawn at the container's real pixel width (and redrawn on resize) so text
   // and bar widths are true pixels, never stretched by viewBox scaling.
   const holder = h("div", { class: "col-chart" });
@@ -170,14 +170,14 @@ function columnChart(title, points) {
     const W = Math.max(260, Math.round(holder.clientWidth));
     if (!holder.isConnected || W === lastW) return;
     lastW = W;
-    holder.replaceChildren(drawColumns(title, points, W));
+    holder.replaceChildren(drawColumns(title, points, W, unit, cls));
   };
   new ResizeObserver(draw).observe(holder);
   return h("div", {}, holder,
-    tableView(title, ["Day", "New memories"], points.filter((p) => p.count).map((p) => [p.date, nf.format(p.count)])));
+    tableView(title, ["Day", titleCase(unit[1])], points.filter((p) => p.count).map((p) => [p.date, nf.format(p.count)])));
 }
 
-function drawColumns(title, points, W) {
+function drawColumns(title, points, W, unit, cls) {
   const H = 190, L = 30, R = 8, T = 18, B = 24;
   const innerW = W - L - R, innerH = H - T - B;
   const max = niceMax(Math.max(...points.map((p) => p.count), 0));
@@ -202,7 +202,7 @@ function drawColumns(title, points, W) {
       const top = y(p.count), hgt = T + innerH - top, r = Math.min(4, hgt, barW / 2);
       // Rounded data-end (top), square at the baseline.
       const d = `M${x},${T + innerH} V${top + r} Q${x},${top} ${x + r},${top} H${x + barW - r} Q${x + barW},${top} ${x + barW},${top + r} V${T + innerH} Z`;
-      svg.appendChild(s("path", { class: "col", d }));
+      svg.appendChild(s("path", { class: cls, d }));
     }
     // Weekly date labels, anchored on today so the last label never collides.
     if ((points.length - 1 - i) % 7 === 0) {
@@ -214,7 +214,7 @@ function drawColumns(title, points, W) {
     const label = parseDate(p.date + "T00:00:00Z").toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
     hit.addEventListener("mousemove", (e) => {
       band.setAttribute("x", L + slot * i); band.setAttribute("visibility", "visible");
-      showTip(e, label, `${nf.format(p.count)} new ${p.count === 1 ? "memory" : "memories"}`);
+      showTip(e, label, `${nf.format(p.count)} ${p.count === 1 ? unit[0] : unit[1]}`);
     });
     hit.addEventListener("mouseleave", () => { band.setAttribute("visibility", "hidden"); hideTip(); });
     svg.appendChild(hit);
@@ -289,7 +289,7 @@ function updateDataNote(flow) {
   const el = document.getElementById("data-note");
   if (!el || !flow) return;
   const out = [];
-  if (!flow.compression_on_device) out.push("Summaries via Anthropic API");
+  if (!flow.compression_on_device) out.push(`Summaries via ${flow.compression_sent_to}`);
   if (flow.cloud_backup) out.push("Encrypted cloud backup on");
   const local = out.length === 0;
   const title = local ? "Stays on this device" : "Data leaves this device";
@@ -314,7 +314,7 @@ function setProject(value) {
 
 // ── Shared UI building blocks ───────────────────────────────────────────────
 // Per-page UI state that survives re-renders (sub-tabs, "show more" counts).
-const ui = { shown: {}, review: "replaced", privacy: "queue", activity: "recalls", setupApp: 0, openRecalls: new Set() };
+const ui = { shown: {}, review: "replaced", privacy: "queue", activity: "recalls", openRecalls: new Set(), openSnippets: new Set(), appNotice: {} };
 
 const sensitivityBadge = (m) => m.sensitivity === "redacted" ? h("span", { class: "tag tag-redacted", title: "Sensitive text was removed" }, "redacted")
   : m.sensitivity === "flagged" ? h("span", { class: "tag tag-flagged", title: "Needs a privacy review" }, "review") : null;
@@ -366,36 +366,164 @@ const tableWrap = (table) => h("div", { class: "table-wrap" }, table);
 const chip = (state, text) => h("span", { class: "chip" }, h("span", { class: `dot ${state}` }), text);
 
 // ── Overview ────────────────────────────────────────────────────────────────
+// Colour follows the entity, never its rank: each memory type keeps its slot.
+const typeColor = (t) => { const i = MEMORY_TYPES.indexOf(t); return i >= 0 ? `var(--cat-${i + 1})` : "var(--axis-muted)"; };
+const TEMP_COLOR = { PRIORITY_HOT: "var(--temp-1)", HOT: "var(--temp-2)", WARM: "var(--temp-3)", COLD: "var(--temp-4)" };
+const tempColor = (t) => TEMP_COLOR[t] || "var(--axis-muted)";
+const pct = (n, total) => (total ? Math.round((n / total) * 100) : 0);
+
+function sparkline(values, label) {
+  const W = 100, H = 32, max = Math.max(...values, 1);
+  const line = values.map((v, i) => `${i ? "L" : "M"}${((i / Math.max(values.length - 1, 1)) * W).toFixed(1)},${(H - 2 - (v / max) * (H - 4)).toFixed(1)}`).join(" ");
+  return s("svg", { class: "spark", viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: "none", role: "img", "aria-label": label },
+    s("path", { class: "spark-area", d: `${line} L${W},${H} L0,${H} Z` }),
+    s("path", { class: "spark-line", d: line }));
+}
+
+function ring(fraction, label) {
+  const r = 30, C = 2 * Math.PI * r, f = Math.max(0, Math.min(1, fraction || 0));
+  return s("svg", { class: "ring", viewBox: "0 0 76 76", role: "img", "aria-label": label },
+    s("circle", { class: "ring-track", cx: 38, cy: 38, r }),
+    f > 0 ? s("circle", { class: "ring-fill", cx: 38, cy: 38, r, "stroke-dasharray": `${(f * C).toFixed(1)} ${C.toFixed(1)}`, transform: "rotate(-90 38 38)" }) : null,
+    s("text", { class: "ring-text", x: 38, y: 43, "text-anchor": "middle" }, `${Math.round(f * 100)}%`));
+}
+
+// Shared by the donut and the stacked bar: identity is never colour alone.
+function legendList(rows, colorFor, labelFn, total, unit) {
+  return h("ul", { class: "legend" }, rows.map((r) => h("li", {
+    tabindex: "0", "aria-label": `${labelFn(r.key)}: ${nf.format(r.count)} ${unit} (${pct(r.count, total)}%)`,
+  },
+    h("span", { class: "swatch", style: `background:${colorFor(r.key)}` }),
+    h("span", { class: "legend-name" }, labelFn(r.key)),
+    h("span", { class: "legend-val" }, nf.format(r.count)),
+    h("span", { class: "legend-pct" }, `${pct(r.count, total)}%`))));
+}
+
+function donutChart(title, rows, colorFor, unit = "memories", labelFn = titleCase) {
+  const total = rows.reduce((a, r) => a + r.count, 0);
+  if (!total) return h("p", { class: "empty" }, "No data yet");
+  const r = 52, C = 2 * Math.PI * r, gap = rows.length > 1 ? 2 : 0;
+  const svg = s("svg", { class: "donut", viewBox: "0 0 140 140", role: "img", "aria-label": `${title}: ${nf.format(total)} ${unit}` });
+  let at = 0;
+  for (const row of rows) {
+    const len = (row.count / total) * C;
+    const seg = s("circle", { class: "donut-seg", cx: 70, cy: 70, r, "stroke-dasharray": `${Math.max(len - gap, 1).toFixed(2)} ${C.toFixed(2)}`,
+      "stroke-dashoffset": (-at).toFixed(2), transform: "rotate(-90 70 70)" });
+    seg.style.stroke = colorFor(row.key);   // CSSOM: var() isn't allowed in SVG attributes
+    seg.addEventListener("mousemove", (e) => showTip(e, labelFn(row.key), `${nf.format(row.count)} ${unit} · ${pct(row.count, total)}%`));
+    seg.addEventListener("mouseleave", hideTip);
+    svg.appendChild(seg);
+    at += len;
+  }
+  svg.append(s("text", { class: "donut-total", x: 70, y: 72, "text-anchor": "middle" }, fmtNum(total)),
+    s("text", { class: "donut-sub", x: 70, y: 90, "text-anchor": "middle" }, unit));
+  return h("div", {}, h("div", { class: "donut-wrap" }, svg, legendList(rows, colorFor, labelFn, total, unit)),
+    tableView(title, ["Category", titleCase(unit)], rows.map((x) => [labelFn(x.key), nf.format(x.count)])));
+}
+
+function stackBar(title, rows, colorFor, unit = "memories", labelFn = titleCase) {
+  const total = rows.reduce((a, r) => a + r.count, 0);
+  if (!total) return h("p", { class: "empty" }, "No data yet");
+  return h("div", {},
+    h("div", { class: "stackbar", role: "img", "aria-label": `${title}: ${rows.map((r) => `${labelFn(r.key)} ${r.count}`).join(", ")}` },
+      rows.filter((r) => r.count > 0).map((r) => h("span", {
+        class: "stack-seg", style: `flex-grow:${r.count};background:${colorFor(r.key)}`,
+        onmousemove: (e) => showTip(e, labelFn(r.key), `${nf.format(r.count)} ${unit} · ${pct(r.count, total)}%`),
+        onmouseleave: hideTip,
+      }))),
+    legendList(rows, colorFor, labelFn, total, unit),
+    tableView(title, ["Temperature", titleCase(unit)], rows.map((x) => [labelFn(x.key), nf.format(x.count)])));
+}
+
 async function renderOverview(opts = {}) {
   const d = await api(withProject("/api/overview"));
-  if (!shouldDraw("overview", d, opts)) return false;
+  if (!shouldDraw("overview", [d, ui.ovSeries], opts)) return false;
   const t = d.totals;
-
-  const kpi = (label, value, note, hero) => h("div", { class: `kpi${hero ? " hero" : ""}` },
-    h("div", { class: "kpi-label" }, label), h("div", { class: "kpi-value" }, value), note ? h("div", { class: "kpi-note" }, note) : null);
-  const kpis = h("div", { class: "kpis" },
-    kpi("Active memories", fmtNum(t.active), `${nf.format(t.total)} saved in total`, true),
-    kpi("Times recalled", fmtNum(t.recalls), "Given to an AI"),
-    kpi("Waiting for a summary", fmtNum(t.awaiting_compression), "Made in the background"),
-    kpi("Replaced", fmtNum(t.outdated), "By newer facts"),
-    kpi("Archived", fmtNum(t.archived), "Never recalled"));
+  const series = ui.ovSeries || "saved";
+  const go = (hash, setup) => () => { if (setup) setup(); location.hash = hash; };
 
   const status = h("div", { class: "chips", "aria-label": "Where your data goes" },
     chip("good", "Stored on this device"),
-    chip(d.privacy.compression_on_device ? "good" : "warn", d.privacy.compression_on_device ? "Summaries made on device" : "Summaries by Anthropic API"),
+    chip(d.privacy.compression_on_device ? "good" : "warn", d.privacy.compression_on_device ? "Summaries made on device" : `Summaries by ${d.privacy.compression_sent_to}`),
     chip(d.privacy.cloud_backup ? "warn" : "", d.privacy.cloud_backup ? "Encrypted cloud backup on" : "Cloud backup off"));
 
-  const workflow = card("Memory workflow", "How memories move through Caretaker",
-    h("div", { class: "workflow" }, d.workflow.map((w, i) => h("div", { class: "stage" },
-      h("div", { class: "stage-name" }, h("span", { class: "stage-step" }, String(i + 1)), w.stage),
-      h("div", { class: "stage-count" }, fmtNum(w.count)),
+  // ── Top tiles ──
+  const change = t.saved_30d - t.saved_prev_30d;
+  const trend = t.saved_prev_30d || t.saved_30d
+    ? `${change > 0 ? "▲" : change < 0 ? "▼" : "="} ${nf.format(Math.abs(change))} vs the 30 days before` : "Nothing saved in the last 60 days";
+  const hero = h("section", { class: "tile tile-hero" },
+    h("div", { class: "tile-label" }, "Active memories"),
+    h("div", { class: "tile-hero-row" },
+      h("div", { class: "tile-big" }, fmtNum(t.active)),
+      h("div", { class: "tile-side" },
+        h("div", { class: "tile-strong" }, `+${nf.format(t.saved_30d)} in 30 days`),
+        h("div", { class: "tile-note" }, trend))),
+    h("div", { class: "spark-wrap c-saved" }, sparkline(d.growth.map((p) => p.count), `Memories saved per day, last 30 days: ${nf.format(t.saved_30d)} in total`)),
+    h("div", { class: "tile-note" }, `${nf.format(t.total)} saved in total · ${nf.format(t.archived)} archived · ${nf.format(t.outdated)} replaced`));
+
+  const recallsTile = h("section", { class: "tile accent-recall" },
+    h("div", { class: "tile-label" }, "Recalls, last 30 days"),
+    h("div", { class: "tile-value" }, fmtNum(t.recalls_30d)),
+    h("div", { class: "spark-wrap c-recall" }, sparkline(d.growth.map((p) => p.recalls), `Recalls per day, last 30 days: ${nf.format(t.recalls_30d)} in total`)),
+    h("div", { class: "tile-note" }, `${nf.format(t.recalls)} memories given to AIs since the start`));
+
+  const share = t.active ? t.recalled / t.active : 0;
+  const usefulTile = h("section", { class: "tile accent-useful" },
+    h("div", { class: "tile-label" }, "Helping your AIs"),
+    h("div", { class: "tile-ring" }, ring(share, `${Math.round(share * 100)}% of active memories recalled at least once`),
+      h("div", {}, h("div", { class: "tile-strong" }, `${nf.format(t.recalled)} of ${nf.format(t.active)}`),
+        h("div", { class: "tile-note" }, "active memories have been recalled at least once"))));
+
+  const todo = [
+    [t.privacy_review, "waiting for a privacy review", "bad", go("#/privacy")],
+    [t.outdated, "replaced by newer facts", "warn", go("#/review", () => { ui.review = "replaced"; })],
+    [t.stale, `not used in ${d.stale_days} days`, "warn", go("#/review", () => { ui.review = "stale"; })],
+    [t.awaiting_compression, "waiting for a summary (automatic)", "", null],
+  ].filter(([n]) => n > 0);
+  const attentionTile = h("section", { class: "tile accent-attention" },
+    h("div", { class: "tile-label" }, "Needs attention"),
+    todo.length
+      ? h("ul", { class: "todo" }, todo.map(([n, text, state, onclick]) => h("li", {},
+          h("span", { class: `dot ${state}` }),
+          onclick ? h("button", { class: "linkish", type: "button", onclick }, h("strong", {}, nf.format(n)), ` ${text}`)
+            : h("span", {}, h("strong", {}, nf.format(n)), ` ${text}`))))
+      : h("div", { class: "all-clear" }, h("span", { class: "dot good" }), "All clear: nothing to review"));
+
+  // ── Activity ──
+  const recalledSeries = series === "recalled";
+  const activity = cardWithAction("Activity",
+    recalledSeries ? `${nf.format(t.recalls_30d)} recalls in the last 30 days` : `${nf.format(t.saved_30d)} memories saved in the last 30 days`,
+    segmented("Activity series", [["saved", "Saved"], ["recalled", "Recalled"]], series,
+      (v) => { ui.ovSeries = v; userRender(); }),
+    recalledSeries
+      ? columnChart("Recalls per day, last 30 days", d.growth.map((p) => ({ date: p.date, count: p.recalls })), ["recall", "recalls"], "col col-recall")
+      : columnChart("New memories per day, last 30 days", d.growth));
+
+  const temperature = card("Temperature", "Hot memories are recalled first; unused ones cool down",
+    stackBar("Active memories by temperature", d.by_temperature, tempColor));
+
+  // ── Journey ──
+  const captured = Math.max(d.workflow[0].count, 1);
+  const journey = card("Memory journey", "How memories move through Caretaker",
+    h("ol", { class: "journey" }, d.workflow.map((w, i) => h("li", { class: "step" },
+      h("div", { class: "step-name" }, h("span", { class: "stage-step" }, String(i + 1)), w.stage),
+      h("div", { class: "step-count" }, fmtNum(w.count)),
+      h("div", { class: "step-bar", "aria-hidden": "true" }, h("span", { style: `width:${Math.min(100, (w.count / captured) * 100)}%` })),
       h("div", { class: "stage-detail" }, w.detail)))));
 
-  const top = card("Most recalled", "The memories AIs use most",
+  // ── Most recalled ──
+  const topMax = Math.max(...d.top_recalled.map((m) => m.retrieval_count), 1);
+  const top = card("Most recalled", "The memories AIs use most. Select one to open it.",
     d.top_recalled.length
-      ? h("ul", { class: "list" }, d.top_recalled.map((m) => h("li", {},
-          h("div", { class: "meta" }, typeTag(m.type), `${nf.format(m.retrieval_count)} recalls · last ${fmtWhen(m.last_used)}`),
-          h("div", { class: "clamp-2" }, m.text))))
+      ? h("ol", { class: "ranked" }, d.top_recalled.map((m, i) => h("li", {},
+          h("button", { class: "ranked-item", type: "button", onclick: go("#/memories", () => { memState.status = "ACTIVE"; memState.selected = m.id; }) },
+            h("span", { class: "rank" }, String(i + 1)),
+            h("span", { class: "ranked-body" },
+              h("span", { class: "meta" }, h("span", { class: "swatch", style: `background:${typeColor(m.type)}` }), titleCase(m.type),
+                ` · last used ${fmtWhen(m.last_used)}`),
+              h("span", { class: "clamp-2" }, m.text),
+              h("span", { class: "ranked-bar", "aria-hidden": "true" }, h("span", { style: `width:${(m.retrieval_count / topMax) * 100}%` }))),
+            h("span", { class: "ranked-count" }, h("strong", {}, nf.format(m.retrieval_count)), h("span", {}, "recalls"))))))
       : h("p", { class: "empty" }, "Nothing recalled yet"));
 
   const st = d.storage, mt = d.maintenance;
@@ -408,13 +536,11 @@ async function renderOverview(opts = {}) {
     h("tr", {}, h("td", {}, "Next maintenance"), h("td", {}, mt.next_run ? fmtDateTime(mt.next_run) : "Scheduler off"))))));
 
   view().replaceChildren(...page("Overview", "What Caretaker remembers and how it's being used.", status,
-    kpis,
-    h("div", { class: "section-gap" }, workflow),
+    h("div", { class: "tiles" }, hero, recallsTile, usefulTile, attentionTile),
+    h("div", { class: "grid grid-main-side section-gap" }, activity, temperature),
+    h("div", { class: "section-gap" }, journey),
     h("div", { class: "grid grid-2 section-gap" },
-      card("New memories", "Last 30 days", columnChart("New memories per day, last 30 days", d.growth)),
-      card("By type", "Active memories", hbarChart("Active memories by type", d.by_type, "memories"))),
-    h("div", { class: "grid grid-2 section-gap" },
-      card("By temperature", "Hot memories are recalled first", hbarChart("Active memories by temperature", d.by_temperature, "memories")),
+      card("By type", "Active memories", donutChart("Active memories by type", d.by_type, typeColor)),
       card("By AI app", "Which app saved them", hbarChart("Active memories by app", d.by_agent.slice(0, 8), "memories", (k) => k))),
     h("div", { class: "grid grid-main-side section-gap" }, top, storage)));
   return true;
@@ -739,8 +865,8 @@ async function renderPrivacy(opts = {}) {
     h("div", {}, h("strong", {}, title), h("span", { class: "small" }, text)));
   const strip = h("div", { class: "info-strip" },
     info("good", "Stored on this device", d.data_dir),
-    info(L.compression_on_device ? "good" : "warn", L.compression_on_device ? "Summaries made on device" : "Summaries by Anthropic's API",
-      L.compression_on_device ? "No memory text is sent anywhere to be summarised." : `Memory text is sent to ${L.compression}.`),
+    info(L.compression_on_device ? "good" : "warn", L.compression_on_device ? "Summaries made on device" : `Summaries by ${L.compression_sent_to}`,
+      L.compression_on_device ? "No memory text is sent anywhere to be summarised." : `Memory text is sent to ${L.compression_sent_to} (${L.compression}).`),
     info(L.cloud_backup ? "warn" : "good", L.cloud_backup ? "Encrypted cloud backup on" : "Cloud backup off",
       L.cloud_backup ? "Encrypted on this device before upload to your Supabase." : "Memories exist only on this computer."));
 
@@ -907,9 +1033,60 @@ function recallHistory(r, shown) {
 }
 
 // ── Setup ───────────────────────────────────────────────────────────────────
+// Connect Caretaker to the AI apps found on this computer with one click; the
+// copy-paste config stays available for anything that can't be changed here.
+const APP_STATE = {
+  connected: ["good", "Connected"], not_connected: ["warn", "Not connected"], unreadable: ["bad", "Can't change"],
+  not_installed: ["", "Not found"],
+};
+
+function copyButton(text) {
+  return h("button", { class: "btn small", type: "button", onclick: (e) => {
+    const btn = e.currentTarget;
+    navigator.clipboard.writeText(text).then(() => { btn.textContent = "Copied"; setTimeout(() => { btn.textContent = "Copy"; }, 1500); },
+      () => { btn.textContent = "Copy failed"; });
+  } }, "Copy");
+}
+
+function appRow(a) {
+  const [dot, label] = APP_STATE[a.state];
+  const msg = ui.appNotice[a.id];
+  const button = a.can_change ? h("button", {
+    class: a.connected ? "btn small" : "btn small primary", type: "button",
+    onclick: async (e) => {
+      e.currentTarget.disabled = true;
+      e.currentTarget.textContent = a.connected ? "Disconnecting…" : "Connecting…";
+      try {
+        const r = await api(`/api/apps/${encodeURIComponent(a.id)}/${a.connected ? "disconnect" : "connect"}`, { method: "POST" });
+        ui.appNotice[a.id] = { ok: true, text: r.message };
+      } catch (err) {
+        ui.appNotice[a.id] = { ok: false, text: err.message };
+      }
+      live.lastSig = {};
+      userRender();
+    },
+  }, a.connected ? "Disconnect" : "Connect") : null;
+  return h("li", { class: "app-row" },
+    h("div", { class: "app-main" },
+      h("div", { class: "app-name" }, h("strong", {}, a.name),
+        h("span", { class: "status-pill" }, h("span", { class: `dot ${dot}` }), label)),
+      button),
+    a.note ? h("p", { class: "muted small" }, a.note) : null,
+    msg ? h("p", { class: `notice ${msg.ok ? "ok" : "err"}`, role: "status" }, msg.text) : null,
+    h("details", {
+      class: "app-manual", open: ui.openSnippets.has(a.id),
+      ontoggle: (ev) => (ev.target.open ? ui.openSnippets.add(a.id) : ui.openSnippets.delete(a.id)),
+    },
+      h("summary", {}, a.snippet_kind === "command" ? "Or run this yourself" : "Or add it by hand"),
+      h("div", { class: "app-manual-body" },
+        h("div", { class: "meta" }, h("span", {}, `Where: ${a.where}`), copyButton(a.snippet)),
+        h("p", { class: "mono muted small" }, a.path),
+        h("pre", { class: "code-block" }, a.snippet))));
+}
+
 async function renderSetup(opts = {}) {
   const d = await api("/api/setup");
-  if (!shouldDraw("setup", [d, ui.setupApp], opts)) return false;
+  if (!shouldDraw("setup", [d, ui.appNotice, [...ui.openSnippets]], opts)) return false;
   const icon = { ok: ["good", "OK"], warn: ["warn", "Suggestion"], error: ["bad", "Problem"] };
   const problems = d.checks.filter((c) => c.status !== "ok").length;
   const checks = card("Health check", problems ? `${problems} suggestion${problems === 1 ? "" : "s"}` : "Everything looks good",
@@ -918,30 +1095,35 @@ async function renderSetup(opts = {}) {
       h("div", {}, h("strong", {}, c.title), h("span", { class: "visually-hidden" }, ` (${icon[c.status][1]})`),
         h("div", { class: "muted small" }, c.detail), c.fix ? h("div", { class: "fix" }, c.fix) : null)))));
 
-  const apps = card("AI apps on this computer", "Apps whose MCP config Caretaker found", d.clients.length
-    ? h("ul", { class: "list" }, d.clients.map((c) => h("li", {},
-        h("div", { class: "meta" }, h("strong", { style: "color: var(--text-primary)" }, c.app),
-          c.configured === null ? h("span", { class: "status-pill" }, h("span", { class: "dot bad" }), c.note)
-            : c.configured ? h("span", { class: "status-pill" }, h("span", { class: "dot good" }), "Caretaker added")
-            : h("span", { class: "status-pill" }, h("span", { class: "dot warn" }), "Not added")),
-        h("div", { class: "mono muted" }, c.path))))
-    : h("p", { class: "empty" }, "No supported AI app config found"));
+  if (d.in_container) {
+    // A container can't see or change the apps on this computer: show what to add instead.
+    const apps = card("Your AI apps",
+      "Caretaker is running in Docker, so it can't change your AI apps' settings. Add this to each app, then restart it.",
+      h("ul", { class: "list" }, d.apps.map((a) => h("li", { class: "app-row" },
+        h("details", {
+          class: "app-manual", open: ui.openSnippets.has(a.id),
+          ontoggle: (ev) => (ev.target.open ? ui.openSnippets.add(a.id) : ui.openSnippets.delete(a.id)),
+        },
+          h("summary", {}, a.name),
+          h("div", { class: "app-manual-body" },
+            h("div", { class: "meta" }, h("span", {}, `Where: ${a.where}`), copyButton(a.snippet)),
+            h("pre", { class: "code-block" }, a.snippet)))))));
+    view().replaceChildren(...page("Setup", "Connect Caretaker to your AI apps and check your installation.", null,
+      h("div", { class: "grid grid-main-side" }, apps, checks)));
+    return true;
+  }
+  const found = d.apps.filter((a) => a.state !== "not_installed");
+  const missing = d.apps.filter((a) => a.state === "not_installed");
+  const apps = card("Your AI apps",
+    found.length ? "Connect Caretaker so these apps share one memory. Only Caretaker's own entry is added or removed; the app's other settings stay as they are."
+      : "No supported AI app was found on this computer.",
+    found.length ? h("ul", { class: "list" }, found.map(appRow)) : null,
+    missing.length ? h("details", { class: "app-manual section-gap" },
+      h("summary", {}, `Not found on this computer: ${missing.map((a) => a.name).join(", ")}`),
+      h("ul", { class: "list" }, missing.map(appRow))) : null);
 
-  const sn = d.snippets[Math.min(ui.setupApp, d.snippets.length - 1)];
-  const text = sn.command || sn.json;
-  const copyBtn = h("button", { class: "btn small", type: "button", onclick: (e) => {
-    const btn = e.currentTarget;
-    navigator.clipboard.writeText(text).then(() => { btn.textContent = "Copied"; setTimeout(() => { btn.textContent = "Copy"; }, 1500); },
-      () => { btn.textContent = "Copy failed"; });
-  } }, "Copy");
-  const snippetTabs = segmented("AI app", d.snippets.map((x, i) => [i, x.app]), ui.setupApp, (v) => { ui.setupApp = v; userRender(); });
-  const snippets = cardWithAction("Add Caretaker to an AI app", "Paste into the app's MCP config, then fully restart the app.", copyBtn,
-    snippetTabs,
-    h("p", { class: "muted small section-gap" }, `Where: ${sn.where}`),
-    h("pre", { class: "code-block section-gap" }, text));
-
-  view().replaceChildren(...page("Setup", "Check your installation and connect Caretaker to your AI apps.", null,
-    h("div", { class: "grid grid-main-side" }, checks, h("div", { class: "stack" }, snippets, apps))));
+  view().replaceChildren(...page("Setup", "Connect Caretaker to your AI apps and check your installation.", null,
+    h("div", { class: "grid grid-main-side" }, apps, checks)));
   return true;
 }
 
@@ -951,12 +1133,12 @@ const RESTART_NOTE = "Saved. Applies the next time your AI apps start Caretaker.
 let maintenancePoll = null;
 let settingsNote = null;          // { ok, text } — survives the redraw after a save
 
-async function saveSetting(key, value) {
+async function saveSetting(key, value, also = {}) {
   try {
-    const r = await api("/api/settings", { method: "PUT", body: JSON.stringify({ [key]: value }) });
-    settingsNote = { ok: true, text: r.restart_needed.length ? RESTART_NOTE : "Saved." };
+    const r = await api("/api/settings", { method: "PUT", body: JSON.stringify({ [key]: value, ...also }) });
+    settingsNote = { ok: true, text: r.restart_needed.length ? RESTART_NOTE : "Saved.", key };
   } catch (e) {
-    settingsNote = { ok: false, text: e.message };
+    settingsNote = { ok: false, text: e.message, key };
   }
   live.lastSig = {};
   userRender();                   // some switches show or hide other settings
@@ -1024,10 +1206,13 @@ async function renderSettings(opts = {}) {
   const d = await api("/api/settings");
   if (!shouldDraw("settings", [d], opts)) return false;
   const v = d.values;
-  const notice = h("p", { class: `notice${settingsNote ? (settingsNote.ok ? " ok" : " err") : ""}`, role: "status" },
-    settingsNote ? settingsNote.text : "");
+  // A key's note shows in its own row (the Keys card is far below the top notice).
+  const noteFor = (key) => (settingsNote && settingsNote.key === key ? settingsNote : null);
+  const topNote = settingsNote && !(settingsNote.key in d.keys) ? settingsNote : null;
+  const notice = h("p", { class: `notice${topNote ? (topNote.ok ? " ok" : " err") : ""}`, role: "status" },
+    topNote ? topNote.text : "");
   const lockedHint = (key) => (d.locked[key] ? `Set by ${d.locked[key]}; change it there.` : null);
-  const save = (key, value) => saveSetting(key, value);
+  const save = (key, value, also) => saveSetting(key, value, also);
 
   const toggle = (key, label) => h("input", {
     type: "checkbox", class: "switch", role: "switch", "aria-label": label, checked: v[key],
@@ -1062,14 +1247,60 @@ async function renderSettings(opts = {}) {
     v.recall_log ? settingRow("Keep recall history for", null,
       select("recall_log_days", "Keep recall history for", [[7, "7 days"], [30, "30 days"], [90, "90 days"], [365, "1 year"]])) : null);
 
-  const haiku = v.compression_model !== "local";
+  const provider = v.compression_provider;
+  const s = d.summaries;
+  const textSetting = (key, label, placeholder) => h("input", {
+    class: "field", value: v[key], placeholder, "aria-label": label, spellcheck: "false", disabled: Boolean(d.locked[key]),
+    onchange: (e) => save(key, e.target.value),
+    onkeydown: (e) => { if (e.key === "Enter") e.target.blur(); },
+  });
+  const summaryHint = provider === "local" ? "On this device. Nothing is sent anywhere."
+    : !s.ready ? (provider === "anthropic" ? "Needs an Anthropic API key (add it under Keys below)."
+      : "Needs a base URL and a model.") + " Until then summaries are made on this device."
+    : s.on_device ? "By a model running on this computer. Nothing leaves it."
+    : `Memory text is sent to ${s.sent_to} to summarise it.`;
   const summaries = card("Summaries", "Each memory gets a short summary that is used when recalling it.",
-    settingRow("Summaries are made",
-      haiku ? (d.anthropic_key_set ? "By Claude Haiku: memory text is sent to Anthropic to summarise it."
-        : "Needs an Anthropic API key (anthropic_api_key in the settings file, or ANTHROPIC_API_KEY). Until then summaries are made on this device.")
-        : "On this device. Nothing is sent anywhere.",
-      select("compression_model", "Summaries are made", [["local", "On this device (private)"],
-        ["claude-haiku-4-5-20251001", "By Anthropic's API (Claude Haiku)"]])));
+    settingRow("Summaries are made", lockedHint("compression_provider") || summaryHint, h("select", {
+      class: "field", "aria-label": "Summaries are made", disabled: Boolean(d.locked.compression_provider),
+      // A model name only fits its own provider, so switching starts with the provider's default.
+      onchange: (e) => save("compression_provider", e.target.value, d.locked.compression_model ? {} : { compression_model: "" }),
+    }, [["local", "On this device (private)"], ["anthropic", "Anthropic (Claude)"],
+      ["openai", "OpenAI-compatible API"]].map(([value, text]) => h("option", { value, selected: value === provider }, text)))),
+    provider === "openai" ? settingRow("Base URL", lockedHint("compression_base_url") ||
+      "OpenAI, OpenRouter, Groq… or a model on this computer: Ollama (http://localhost:11434/v1), LM Studio (http://localhost:1234/v1).",
+      textSetting("compression_base_url", "Base URL", "https://api.openai.com/v1")) : null,
+    provider !== "local" ? settingRow("Model", lockedHint("compression_model") ||
+      (provider === "anthropic" ? "Empty means Claude Haiku." : "The provider's model name."),
+      textSetting("compression_model", "Model", provider === "anthropic" ? "claude-haiku-4-5-20251001" : "e.g. gpt-4o-mini or llama3.2")) : null);
+
+  // Write-only: the page never receives a key, only where it is set.
+  const keyRow = (key, name, hint, opts = {}) => {
+    const from = d.keys[key];
+    const note = noteFor(key);
+    if (note) hint = h("span", { class: note.ok ? "" : "err-text", role: "status" }, note.text);
+    if (from && from !== "file") return settingRow(name, `Set by ${from}; change it there.`, h("span", { class: "tag" }, "Set"));
+    if (from) {
+      return settingRow(name, hint, h("div", { class: "key-control" }, h("span", { class: "tag tag-redacted" }, "Set"),
+        opts.permanent ? null : h("button", { class: "btn", type: "button", onclick: () => save(key, "") }, "Remove")));
+    }
+    const input = h("input", {
+      class: "field", type: opts.type || "password", autocomplete: "off", spellcheck: "false",
+      placeholder: opts.placeholder || "", "aria-label": name,
+      onkeydown: (e) => { if (e.key === "Enter") saveBtn.click(); },
+    });
+    const saveBtn = h("button", { class: "btn", type: "button", onclick: () => input.value.trim() && save(key, input.value) }, "Save");
+    return settingRow(name, hint, h("div", { class: "key-control" }, input, saveBtn));
+  };
+  const keys = card("Keys", "Optional. Saved in the settings file on this computer; this page can't show them again.",
+    keyRow("anthropic_api_key", "Anthropic API key", "For summaries by Claude. Needs the anthropic extra.", { placeholder: "sk-ant-…" }),
+    keyRow("compression_api_key", "Summaries API key", "For the OpenAI-compatible API. Not needed for Ollama or LM Studio."),
+    keyRow("supabase_url", "Supabase URL", "Cloud backup (optional, needs the cloud extra). From your Supabase project's API settings.",
+      { type: "url", placeholder: "https://….supabase.co" }),
+    keyRow("supabase_key", "Supabase key", "The project's service role key."),
+    keyRow("encrypt_key", "Encryption passphrase",
+      d.keys.encrypt_key ? "Backups are encrypted with it. It can't be changed here, because older backups would become unreadable."
+        : "At least 12 characters. Everything is encrypted with it before it leaves this computer. Keep a copy somewhere safe: if you lose it, your backup can't be read.",
+      { permanent: true }));
 
   const time = h("input", {
     type: "time", class: "field", value: v.maintenance_time, "aria-label": "Maintenance time (UTC)",
@@ -1097,7 +1328,7 @@ async function renderSettings(opts = {}) {
       h("dt", {}, "Settings file"), h("dd", { class: "mono" }, d.config_file)),
     h("p", { class: "muted small" }, "To keep your data somewhere else, set data_dir in the settings file (or CARETAKER_DATA_DIR) and restart your AI apps."));
 
-  view().replaceChildren(...page("Settings", "Changes save as you make them.", null, notice, recall, summaries, maintenance, data));
+  view().replaceChildren(...page("Settings", "Changes save as you make them.", null, notice, recall, summaries, keys, maintenance, data));
   return true;
 }
 

@@ -320,13 +320,37 @@ async def bulk(request: Request):
 
 # ── Setup ──────────────────────────────────────────────────────────────────────
 
+def _app_view(status: dict, app) -> dict:
+    from caretaker.connect import snippet
+    sn = snippet(app)
+    return {**status, "snippet": sn.get("command") or json.dumps(sn["json"], indent=2),
+            "snippet_kind": "command" if "command" in sn else "json"}
+
+
 async def setup(request: Request):
-    from caretaker.doctor import client_snippets, detect_clients, run_checks
-    return _json({
-        "checks": run_checks(),
-        "clients": detect_clients(),
-        "snippets": [{**s, "json": json.dumps(s["json"], indent=2)} if "json" in s else s for s in client_snippets()],
-    })
+    from caretaker.connect import apps, status
+    from caretaker.doctor import run_checks
+    from caretaker.paths import in_container
+    return _json({"checks": run_checks(), "apps": [_app_view(status(a), a) for a in apps()],
+                  "in_container": in_container()})
+
+
+async def change_app(request: Request):
+    """Connect or disconnect Caretaker in one AI app. Only known apps, only their known config file."""
+    from starlette.concurrency import run_in_threadpool
+
+    from caretaker import connect
+    action = {"connect": connect.connect, "disconnect": connect.disconnect}.get(request.path_params["action"])
+    if action is None:
+        return _error("Not found", 404)
+    try:
+        result = await run_in_threadpool(action, request.path_params["app"])
+    except KeyError:
+        return _error("Unknown app", 404)
+    except connect.ConnectError as e:
+        return _error(str(e), 409)
+    app = next(a for a in connect.apps() if a.id == result["app"]["id"])
+    return _json({**result, "app": _app_view(result["app"], app)})
 
 
 # ── Recall history: what each AI received (0.6) ───────────────────────────────
@@ -375,6 +399,7 @@ def routes():
         Route("/api/memories/{id}/privacy", memory_privacy, methods=["POST"]),
         Route("/api/review", review),
         Route("/api/setup", setup),
+        Route("/api/apps/{app}/{action:str}", change_app, methods=["POST"]),
         Route("/api/recalls", recalls, methods=["GET"]),
         Route("/api/recalls", clear_recalls, methods=["DELETE"]),
     ]

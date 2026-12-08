@@ -1,4 +1,4 @@
-from .cli import main # not just 'from cli import main'
+from caretaker.cli.main import main
 
 if __name__ == "__main__":
     main()

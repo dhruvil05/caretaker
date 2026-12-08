@@ -62,3 +62,18 @@ jobs:
         run: |
           core-venv/bin/caretaker --help
           core-venv/bin/python -c "import caretaker, caretaker.dashboard, caretaker.mcp_server.server; print('ok', caretaker.__version__)"
+
+  docker:
+    # The Docker image: builds, runs as an AI app would (MCP over `docker run -i`, offline),
+    # shares memories through its volume, and serves the dashboard on 127.0.0.1 only.
+    name: docker image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Build
+        run: docker build -t caretaker:ci .
+      - name: Size
+        run: docker image ls caretaker:ci --format '{{.Size}}'
+      - name: Smoke test
+        run: uv run --no-project --python 3.12 --with mcp python scripts/docker_smoke.py caretaker:ci

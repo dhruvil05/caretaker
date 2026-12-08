@@ -120,3 +120,21 @@ class TestTypeClassifier:
             "xyzzy foobar baz qux quux corge grault garply waldo fred plugh"
         )
         assert result["type"] == "LEARNING"
+
+class TestFactTypesAgree:
+    """The classifier stores fact_type; the conflict checker acts on it. They must agree."""
+
+    def test_classifier_and_conflict_checker_use_the_same_sets(self):
+        from caretaker.capture import type_classifier as tc
+        from caretaker.memory import conflict_checker as cc
+        assert tc.REPLACEABLE_TYPES == cc.REPLACEABLE_TYPES
+        assert tc.ADDITIVE_TYPES == cc.ADDITIVE_TYPES
+
+    def test_decision_is_additive_and_never_replaces(self):
+        from caretaker.memory.conflict_checker import check_conflict, is_replaceable
+        assert not is_replaceable("DECISION")
+        old = {"id": "old", "memory_type": "DECISION", "status": "ACTIVE",
+               "keywords": ["supabase", "database"], "short": "Decided to use Supabase"}
+        new = {"memory_type": "DECISION", "keywords": ["supabase", "database"],
+               "short": "Decided to use Supabase for the database"}
+        assert check_conflict(new, [old]) == ([], "ADDITIVE")

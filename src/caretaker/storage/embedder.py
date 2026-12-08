@@ -46,8 +46,11 @@ def enabled(config: Optional[dict] = None) -> bool:
 
 
 def model_dir(config: Optional[dict] = None) -> Path:
-    from caretaker.paths import cache_dir
-    return cache_dir(config) / "models" / f"{MODEL_NAME}-{_REVISION[:8]}"
+    """<data_dir>/cache/models/..., or CARETAKER_MODELS_DIR/... (the Docker image ships the model there)."""
+    from caretaker.paths import MODELS_DIR_ENV, cache_dir
+    base = os.environ.get(MODELS_DIR_ENV, "").strip()
+    root = Path(base) if base else cache_dir(config) / "models"
+    return root / f"{MODEL_NAME}-{_REVISION[:8]}"
 
 
 def model_ready(config: Optional[dict] = None) -> bool:
