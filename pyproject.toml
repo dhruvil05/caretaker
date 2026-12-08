@@ -1,6 +1,6 @@
 [project]
 name = "caretaker-mcp"
-version = "0.6.0"
+version = "0.7.0"
 description = "Persistent, local-first memory for AI agents over MCP — one memory shared by Claude, ChatGPT, Cursor and any MCP client"
 readme = "README.md"
 requires-python = ">=3.12"

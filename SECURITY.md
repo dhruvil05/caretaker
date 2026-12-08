@@ -19,8 +19,8 @@ Security fixes go into the latest released minor version.
 
 | Version | Supported |
 |---|---|
-| 0.6.x | Yes |
-| < 0.6 | No — please upgrade |
+| 0.7.x | Yes |
+| < 0.7 | No — please upgrade |
 
 ## How Caretaker protects data (and where it doesn't)
 
